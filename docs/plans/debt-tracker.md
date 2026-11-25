@@ -176,3 +176,67 @@ TD-010 ~ TD-015 全部修复并随 v1.2.1 发布（详见 CHANGELOG 1.2.1、`tas
 - **TD-054 chooseAppendToast 主题变体**：✅ 已解决（/simplify：tryAppend 共享核心＋baseToast 参数，两宿主收拢 EntrySaveOps.kt）。
 - **TD-055 archiveActionFor 参数微胖**：archiveName 在 NothingToArchive/Failed 分支未使用。无功能影响，记录不修。优先级：低。
 - **TD-056 归档恢复去重镜像腿**：✅ 已解决（selectRestoreAdditions 纯函数抽取，测试直调生产＋补归档内部去重用例；顺带修正镜像与生产的内部去重语义差）。
+
+---
+
+## 架构设计评审 — 新增（2026-11-25，四角色：主评审员＋架构师／资深工程师／资深测试；评审对象 v1.6.1 `b6ac160`）
+
+> 发现、证据与收敛度见 `docs/plans/active/arch-review-handoff.md` §3、§10。用户 2026-11-25 裁定：最终收敛表全表同意；B5 升为应修、时间戳单调策略保留、分享「文件」改为拒绝并提示、「当前文档」采纳架构师轻方案、SAF 启动期失效改弹框。需求条文修订见 specs 第 17 章（2026-11-25 三视角评审修订后提交）；落地批次见 handoff §4「建议的落地顺序」（批次一＝数据完整性修缮，批次二＝当前文档单点归属）。下文源码路径相对 `Appendo/src/main/java/com/yiyue31/android/appendo/`。
+
+### 应修（批次一）
+
+- **TD-057 SAF 软恢复回写失败被当作成功，随后 `.bak` 被半写内容覆盖**（来源：架构评审 A1；测＋工收敛，主复核）：`SafMarkdownFile.ensureConsistent`（`util/SafMarkdownFile.kt:108-125`）丢弃 `writeMain` 返回值（该方法吞异常返 false，`:252-274`），恢复写失败仍删 `.pending` 并返回 `recovered=true`；主文件保持半写状态却被当良好状态读出，下一次写入经 `safAtomicWrite`（`:235-246`）把半写内容写进 `.bak`，唯一好副本丢失。违背需求 39「不损坏文件」；`architecture.md` §4.2（:340）对该失败分支的描述与代码不符。修法方向：检查回写结果；失败时保留 `.pending`、本次读按读失败上报（RefreshGuard 跳过刷新）；配套可注入 I/O 与 `SafMarkdownFileTest`（TD-003 约束下经模板方法缝进 JVM）。优先级：**高**。
+- **TD-058 `clearFileUri()` 无条件删除恢复件**（A1b；测发现，主复核）：`data/FileRepository.kt:99` 起无条件清该 URI 的 `.bak/.pending`（`:122-128`）；`saveFileUri` 切到另一文件时同样无条件清旧 URI 的恢复件（`:74`，架构师评审补充）。同一 URI 的失效回退——启动期（`ui/MainScreen.kt:422`）、对话框「回退默认」（`:1026`）、分享前（`ShareReceiverActivity.kt:65`）——会删掉尚未消费的恢复件，主文件的半写状态再无恢复入口。修法方向：仅在无未消费 `.pending` 时清理恢复件，或清理前先消费恢复。优先级：**高**（与 TD-057 同链）。
+- **TD-059 归档／主题恢复循环丢弃 `appendEntry` 返回值，且在主线程逐条整文件重写**（A2；主＋测＋工三方收敛）：`ui/ArchiveRestore.kt:82-85`——写入失败仍提示「已追加 N 条」并刷新；N 条 ×（整文件读＋写＋fsync）同步跑在 `onClick`（`:66`）。违背需求 43 的透明提示语义。修法方向：存储接口加批量追加（单次持锁：一次读、去重、一次写，返回实写条数），下放 IO，按实追加数出 toast、部分失败明示「已追加 k/N」可重试（字面设计定稿）。优先级：**高**。
+- **TD-060 SAF 启动期一次失效即静默永久回退默认文件**（A4；主＋测＋架三方收敛）：`ui/MainScreen.kt:419-426`——`isFileUriValid()` 一次为假即 `clearFileUri()`（清配置、释放授权、删恢复件），主界面无任何提示；换机云备份恢复后必现（文件授权不随备份恢复，manifest 无 `dataExtractionRules`）。分享路径同型，但已由 TC-057 钉为明示。**用户裁定（2026-11-25）**：主界面路径改为弹 TD-021 既有对话框（重选／回退默认），不再自动清配置；分享路径维持——需求修订见 specs 108。优先级：**高**。
+- **TD-061 失效对话框「重选文件」复用新建文档契约，重选原文件不可靠**（存疑，未实测；主评审员补，资深测试在 handoff §5 点名未能确认）：`ui/MainScreen.kt:371-373` 的 `changeFileLauncher` 用 `ActivityResultContracts.CreateDocument`，`:1018` 用它执行「重选原文件恢复授权」（「自定义目录」同一启动器）。新建语义只能新建文档：AOSP 上得到的是一个新的空文件并被切换过去（列表变空，看似数据丢失）；部分厂商选择器对同名文件要求确认覆盖，确认后原文件可能被清空（架构师评审补充，未联网核对、未实测）。两种结局都让「重选原文件」不可靠。realme 上 TD-021 验收记录为重选后数据完整，未复现。修法方向：重选走 `OpenDocument` 契约（`:384-395`「打开已有文件」先例）；真机定向验证一次。优先级：**高（若成立）**，实测后定级。
+- **TD-062 单条编辑／删除按时间戳命中首条，同时间戳两条并存时改错／删错条**（B5；主＋架＋工三方收敛）：`util/EntryParser.kt:340-354`；调用点 `ui/EntrySaveOps.kt:33`、`ui/MainScreen.kt:783`；工作区按时间戳在列表里取靠前一条（`ui/TopicWorkspaceScreen.kt:629-631`）。最小复现：只归档 → 编辑其中一条（时间戳不变）→ 恢复该归档（去重键 `timestamp|content` 判不等，`ui/ArchiveRestore.kt:128-134`）→ 两条同时间戳异内容 → 对后一条编辑或删除，实际作用于前一条，编辑过的内容丢失。与 TD-028 登记的「同时间戳新旧两版并存」同根，但后果未登记；README 现将其列为已知约束。**用户裁定（2026-11-25）**：升为应修、并入批次一——需求修订见 specs 110。修法方向：单条操作改按 `EntryKey`＋`scanEntriesWithSpans` 定位区间。优先级：**高**。
+
+### 应补（架构级；批次二，或随批次一顺带）
+
+- **TD-063 「当前文档」无唯一归属**（B1；主＋架收敛）：四处各自构造主文件句柄（`ui/MainScreen.kt:134-136,201-203`、`ui/TopicWorkspaceScreen.kt:128-130,255`、`ui/ArchiveRestore.kt:71-76`、`ShareReceiverActivity.kt:45-47,59-68`），SP 与主界面状态是两份真相，手工回写 6 处（`MainScreen.kt:339-341,376-377,389-390,403-404,423-425,1027-1029`）；TD-072 是其表征之一。**用户裁定（2026-11-25）：采纳架构师轻方案**——只加 `FileRepository.currentDocument()` 一个取用点，删三个 `remember` 与工作区快照；写后通知先只做「工厂注入回调补 mtime」，轮询不动。整改触发条件：出现第三个同权宿主／无法从现状反推结局的长操作／跨屏共享状态。优先级：中。
+- **TD-064 刷新靶 14 处手工维护**（B1b；主＋架收敛）：`file_last_modified` 是持久化键，实际只当进程内信号用，冷启动无消费者；写点漏调即列表不刷新（当前无漏调）。修法随 TD-063（写后通知）。优先级：低。
+- **TD-065 两宿主约 220 行镜像接线**（B1c；主＋架收敛）：`executeMove`、重载后对账、新建主题六分支、移入对话框栈、输入／编辑对话框接线、状态声明等（`MainScreen.kt:139-177,243-264,285-335,966-1002,1045-1077,1081-1156` ↔ `TopicWorkspaceScreen.kt:103-125,152-172,177-196,246-283,479-561,564-618`）；「无 ViewModel」这条决策的理由（单屏小应用）已失效。**用户裁定（2026-11-25）**：② `executeMove` 并入 `MoveFlow`（TD-053 的触发条件由「第三消费方出现」提前为现在）；③ 重载后对账抽共享函数；① 每宿主状态收成一个类（6 枚 Saver 并成 2 枚）后置——重开 TD-051 验收面而无功能收益。附带：`MultiSelectTopBar.onMoveIn` 是必填参数，工作区只能传空 lambda 再走 `action` 槽（`TopicWorkspaceScreen.kt:293`）。优先级：中。
+- **TD-066 存储双实现的接口与骨架问题**（B2；主＋测＋架三方收敛；工佐证移入事务行为正确）：算法骨架逐行重复（注释自述「逐行对照」）；接口默认方法是陷阱——`appendEntry` 默认实现丢弃时间戳（`util/MarkdownFileOperations.kt:134`）、`readAllWithStatus` 默认实现报不出失败（`:151`）；`existsCheckDefinitive` 把实现能力泄漏给消费者（`:60`）；事务靶 `is FileBasedMarkdownFile` 判具体类（`util/TopicMoveTransaction.kt:132`）；分享入口绕过工厂（`ShareReceiverActivity.kt:60,68`）；`FileBasedMarkdownFile` 的 `context` 参数未使用。修法方向：模板方法＋I/O 缝（两实现共用算法骨架，SAF 进 JVM 测试——同时服务 TD-057 的测试）；删默认实现或改抽象；分享入口走工厂。优先级：中。
+- **TD-067 复合操作的事务边界留在 UI 层**（B3；主＋测＋工三方收敛）：① 归档恢复（`ui/ArchiveRestore.kt:66-104`）；② 归档并清空——读源、写归档、清空三次独立持锁（`ui/ArchiveFlow.kt:114-131,146`），「归档失败绝不清空」只有决策映射被测试，生产编排无测试；③ 旧数据迁移读与写跨两次持锁，且每次主界面进入组合都会重跑，并非「首启一次性」（`ui/MainScreen.kt:447-448`）。窗口均为毫秒级且需并发分享插入，现实难达。修法方向：归档清空改 util 级单锁函数并补编排测试；恢复随 TD-059 的批量接口；迁移收敛为真正的首启一次性。优先级：中。
+- **TD-068 发布门槛「P0 全过」不可追溯**（B4①；测发现）：`architecture.md:554` 写「出口干净度：未做字符级检查」，`docs/plans/completed/v1.6.1-quality-plan.md:71-82` 却记「P0 全过✓」；TC-003/008/012/013/014/053/056/057/063 在 test-cases.md 之外零执行记录。修法方向：批次计划的任务门禁逐条落 TC-ID 执行状态与证据；出口干净度字符级检查补做一次。优先级：中。批次一。
+- **TD-069 真机验收包与日常包是同一个 applicationId**（B4②；测发现）：验收直接打在真实笔记上（v1.6.1 计划记录了勾选打偏命中真实条目、脏草稿落盘等事故）。修法方向：`qa` 构建类型（`applicationIdSuffix`）隔离验收包与日常包。优先级：中。批次一（排首）。
+- **TD-070 `EntryDeletionIntegrationTest` 空转却被列为 TC-007 的 JVM 主通道**（B4③；测发现）：`Appendo/src/test/.../integration/EntryDeletionIntegrationTest.kt:57-76` 三个用例都不调用生产删除逻辑。修法方向：改调生产 `deleteEntries`／`buildContentWithoutEntries`，或撤出 TC-007 的映射。优先级：中。批次一。
+- **TD-071 首启引导文案承诺过宽**（B6；架发现）：`ui/MainScreen.kt:838`「这样重装应用后数据不会丢失」，但 v1.4 起移入主题的条目与全部归档在应用私有目录，卸载即清除（README「换机与备份」表述正确）。需求修订见 specs 111。优先级：低。批次一。
+- **TD-072 分享回退后主界面的误导链**（B7；架发现；工佐证分享路径自身无误）：`ShareReceiverActivity.kt:63-67` 判 SAF 失效后清配置并写默认文件，主界面仍持旧 URI 的内存态；随后弹出的对话框（`ui/MainScreen.kt:1013`）说「数据仍在原文件中」，用户照提示重选原文件后，刚分享的笔记（在默认文件里）看不到了。违背 TC-057 第三断言。修法方向：主界面刷新时以 SP 为准对账存储模式，分享路径回退后同步切到默认文件、不弹失效对话框（与 TD-060 一并设计；需求条文见 specs 108「技术前提」）。优先级：中。批次一。
+
+### 可后置
+
+- **TD-073 导航参数二次解码**（主；字节码核实）：主题名含 `%XX` 时打不开（`MainActivity.kt:103,116,136,153`）。优先级：低。批次一（几行级）。
+- **TD-074 崩溃残留的临时文件成幽灵主题；前缀清理可误删同前缀主题**（主＋工收敛）：`util/FileBasedMarkdownFile.kt:164-165` 临时文件以 `.md` 结尾，`data/TopicRepository.kt:165` 只按后缀识别，非空的删不掉；命名规则（`:82-93`）允许 `X.md.tmp` 作主题名，此时每次写主题 `X` 都会删掉它的整文件（需病态命名）。修法方向：临时文件不带 `.md` 后缀（或放独立子目录）＋清理用精确匹配。优先级：低。批次一（几行级）。
+- **TD-075 `readAll()` 吞读失败的形态在 UI 层复发**（架构师发现；`refreshEntryCount` 一处为主＋测收敛）：`ui/MainScreen.kt:265-271` 外层 catch 把异常吞成空列表；`ui/ArchiveFlow.kt:146` 归档时误报「暂无可归档」；`ui/MainScreen.kt:1247,1267`、`ui/EntrySaveOps.kt:64` 复制／分享／查重时读失败误报「暂无内容」。违反 architecture.md §4.4 纪律（4 处反例）。修法方向：改 `readAllWithStatus`，读失败时出「读取失败」类反馈。优先级：中。批次一。
+- **TD-076 启动路径 `initHeader` 未包异常**（主＋测＋工三方收敛）：`ui/MainScreen.kt:430-434` 在启动 Effect 里无 try；`util/FileBasedMarkdownFile.kt:96` 的 `createNewFile()` 无 try、`:165` 的 `createTempFile` 在 `return try` 之外——外部存储不可写或已满时首启即闪退（`data/TopicRepository.kt:242` 的创建主题已用 runCatching 规避同一隐患）。修法方向：启动 Effect 包异常并如实提示。优先级：低。批次一（几行级）。
+- **TD-077 时区进程内冻结；时钟回拨或西向换时区后的时间戳接续**（主＋架＋工三方收敛）：`util/EntryParser.kt:43` 的 `timestampZone` 在类加载时冻结（换时区后须重启应用才生效，两行可修）；`nextTimestamp`（`:257-265`）取「当前时间」与「末条＋1ms」的较大者，时钟被误设到未来或向西换时区后，后续条目全部接续末条时间，直到真实时间追上。**用户裁定（2026-11-25）：单调策略保留**——界面列表按时间戳降序排（`ui/EntryListScreen.kt:124`），改「时间诚实」会使新条目掉到列表中部；只修冻结与 TD-034 截断，接续现象登记为已知约束（README）。优先级：低。批次一（冻结两行）。
+- **TD-078 分享接收在配置变更重建时重复追加**（测＋工收敛；代码路径已核实、真机未实测）：`ShareReceiverActivity.kt:37-43` 不判 `savedInstanceState`，manifest 无 `configChanges`；存活窗口内（IO＋500ms）旋转／切深色／分屏会追加两次。修法方向：实例态旗标经 `onSaveInstanceState` 传递，重建时直接 finish。优先级：低。批次一（几行级）。
+- **TD-079 畸形 Intent 致分享入口崩溃**（工；主复核）：`ShareReceiverActivity.kt:49` 的 `resolveIntentContent` 在 try（`:56`）之外；`EXTRA_TEXT` 放了无法反序列化的 Parcelable 时异常逃出 `lifecycleScope.launch`，进程崩溃（无数据影响）。修法方向：移入 try 或整体 runCatching。优先级：低。批次一（几行级）。
+- **TD-080 `saveFileUri` 的 `takePersistableUriPermission` 无异常路径，且排在 `apply()` 之后**（工；主复核）：`data/FileRepository.kt:76-86`；调用点 `ui/MainScreen.kt:375/388/402` 均无 try。provider 不支持持久化授权或授权数超限时 SecurityException 直接崩溃，且 SP 已置 SAF 模式，重启后走 TD-060 的静默回退。修法方向：先取授权再写 SP，失败回滚并提示。优先级：低。批次一（几行级）。
+- **TD-081 分享「文件」（仅 `EXTRA_STREAM`）写入的是 URI 字符串**（工在探查第 5 题附带；主复核）：`ShareReceiverActivity.kt:157-164`；specs 需求 1 只覆盖「文本或链接」，TC-055 把现行为钉为 P2。**用户裁定（2026-11-25）：改为拒绝并明确提示**——需求修订见 specs 109（TC-055 随动）。优先级：低。随批次一顺手。
+- **TD-082 归档详情页路由参数为绝对路径**（主＋架收敛）：`MainActivity.kt:155-173`——文件不存在时整页空白（无 else 分支）；元数据靠组合期主线程整文件读重建。优先级：低。
+- **TD-083 存储根解析重复且自愈不一致**（架）：`data/FileRepository.kt:31-39,159`、`data/ArchiveRepository.kt:40-60`、`data/TopicRepository.kt:142-174` 四处各自解析存储根；外部目录不可得时，主题有双目录合并自愈、归档只扫当前根、主文件静默换文件。优先级：低。
+- **TD-084 写失败注入只在 Windows 成立**（测）：`Appendo/src/test/.../util/FileBasedMarkdownFileTest.kt:300` 等约 6 处用 `file.setWritable(false)`，POSIX 上不阻断 rename，用例在 Linux／macOS 上空转。优先级：低。批次一（测试修正）。
+- **TD-085 死代码与死 import**（架）：`util/MarkdownFileOperations.kt:142` 的 `readAllForExternal` 无调用方；`count()` 只出现在调试日志；`ui/MainScreen.kt:94,102` 等 8 个死 import。优先级：低。批次一（顺手）。
+- **TD-086 包依赖方向与职责混居**（主＋架收敛）：`data` 反向依赖 `ui`（`data/ThemePreferences.kt:8` 引 `ui.theme.ThemeMode`）；`util` 混居纯协议、文件 I/O、事务编排、Intent 启动器。优先级：低。
+- **TD-087 `EntryKey` 内嵌全文导致选中集 Saver 需要容量守卫**（主）：`ui/StateSavers.kt:70` 起，100k 字符守卫并静默截断。优先级：低。
+- **TD-088 源码与配置卫生两则**（工；主复核）：`util/EntryParser.kt:34` 的 `ISOLATION_MARKER` 是不可见字面量（建议写成 Kotlin 转义 `"\u200B"`；测试侧已有护栏）；`Appendo/src/main/res/xml/file_paths.xml:5-6` 把整个外部私有目录与 filesDir 都映射给 FileProvider，而唯一消费方只需要 `Appendo.md`。优先级：低。批次一（顺手）。
+- **TD-089 文档与注释漂移批次**（主＋架＋测＋工）：
+  - `architecture.md`：§2／§3.5／§6.3 仍写主题「左滑恢复」（v1.6.0 退役为改名）；§4.2（:340）恢复失败分支与代码不符、:338「文件不会损坏」；§7「androidTest 未写」与 TD-006 的阻塞前提已不成立（FileProvider 已有，`src/androidTest` 源集不存在）；§12 状态列滞后（移入／移出／转移、主题工作区仍标「未定向」；「最近全量实跑 2026-11-05」过期）；§6.1 称归档列表加载在 IO 线程（实际只有首次）；§4.4 纪律有 4 处反例；:318 句柄构造点清单漏 2 处；未注明发布形态是 debug 包。
+  - `ui/CLAUDE.md`：「复制全部＝复制完整文件内容」、LinkEntry「timestamp 条目唯一 key」、「EntryListScreen 复用设计」缺工作区、`TopicListScreen` 行仍写左滑恢复。
+  - `test-cases.md`：TC-034、TC-022「镜像算法腿」、§9「打开文件抛 FileUriExposedException」（TD-052 已修）、§0.2 文件级断言配方指向内部目录、TC-054 预期文案「无有效内容」与实际「未找到可追加的内容」不一致。
+  - 源码注释：`util/MarkdownFileOperations.kt:77-79,131`、`util/EntryParser.kt:283,338`、`util/EntryKey.kt:7-8`、`util/SafMarkdownFile.kt:16-17`、`ui/MainScreen.kt:1246/1266`。
+  - specs：需求 11「SAF `MODE_APPEND` 追加降级」已无对应实现（v1.1 起追加为整文件读改写）。
+  - `Appendo/build.gradle.kts:21-24` 引用从未入库的 `proguard-rules.pro`（release 死配置，用户裁定删）＋`architecture.md` §7 注明发布形态。
+  - 文档缺口：启动迁移会改写所选第三方 Markdown 文件（补隔离标记、换行归一），specs／README 未声明。
+  - 优先级：低。批次一。
+
+### 既有条目的关联注（不改原文）
+
+- **TD-034 复核**：是确定性缺陷而非 flake——`nextTimestamp`（`util/EntryParser.kt:262-264`）用全精度 `now` 比较、按毫秒截断输出，同一毫秒内第二次追加必然得到相同时间戳；真机上单次追加超过 1 毫秒，实际影响主要在开发机。执行口径由「遇 flake 复跑」改为「随批次一修复（毫秒截断后比较）」。
+- **TD-028 关联**：「同时间戳新旧两版并存」的后果（改错／删错条）由 TD-062 登记；并存本身（去重键 `timestamp|content`）维持现状。
+- **TD-053 关联**：其触发条件（第三 Move 消费方出现）经 TD-065 的用户裁定提前为现在执行。
+- **TD-006 关联**：阻塞前提（需 FileProvider）在 v1.6.1 已不成立；SAF 的 JVM 测试路径改经 TD-057／TD-066 的 I/O 缝方案重估。
+- **TD-008 关联**：维持现状；工程师补工作区批删一处（`ui/TopicWorkspaceScreen.kt:215`），恢复路径随 TD-059 下放 IO。
