@@ -18,7 +18,22 @@ class FileBasedMarkdownFile(
 
     companion object {
         private const val TAG = "FileBasedMarkdownFile"
+
+        /**
+         * 原子写临时件命名 `<文件名>.tmp_<随机数>.tmp`。后缀**不带 `.md`**：带 `.md` 时写中途被杀留下的
+         * 临时件会被主题列表（按 `.md` 后缀识别）当成一个文档（TD-074）。
+         */
+        internal const val TEMP_PREFIX = ".tmp_"
+        internal const val TEMP_SUFFIX = ".tmp"
+
+        /** 临时件名是否属于文件 [fileName]（崩溃残留的清理判定）。 */
+        internal fun isTempFileOf(fileName: String, candidate: String): Boolean =
+            Regex("^" + Regex.escape(fileName + TEMP_PREFIX) + "-?[0-9]+" + Regex.escape(TEMP_SUFFIX) + "$")
+                .matches(candidate)
     }
+
+    // 本文件的崩溃残留临时件判定见 isTempFileOf（TD-074）：不按 `<文件名>.tmp` 前缀扫删——
+    // 主题名允许含 `.`，名为 `X.md.tmp…` 的合法文档会落在该前缀下。
 
     override fun append(content: String): Boolean = appendReturningTimestamp(content) != null
 
@@ -91,9 +106,15 @@ class FileBasedMarkdownFile(
     }
 
     override fun initHeader(): Boolean = synchronized(FileOperationLock) {
-        if (!file.exists()) {
-            file.parentFile?.mkdirs()
-            file.createNewFile()
+        try {
+            if (!file.exists()) {
+                file.parentFile?.mkdirs()
+                file.createNewFile()
+            }
+        } catch (e: Exception) {
+            // 外部存储不可写或已满：如实返回失败，由调用方按读失败处置（TD-076——此前异常会一路抛到启动路径）
+            Log.e(TAG, "initHeader: cannot create file", e)
+            return@synchronized false
         }
         val (content, readFailed) = readForStatus()
         if (readFailed) return@synchronized false // 读失败不得当空文件覆写既有内容（TD-012）
@@ -148,37 +169,69 @@ class FileBasedMarkdownFile(
         }
     }
 
+    /** 按 key 编辑（specs 110）：未命中＝失败，不降级；读失败中止（TD-012）；其余条目逐字节不动。 */
+    override fun updateEntry(key: EntryKey, newContent: String): Boolean = synchronized(FileOperationLock) {
+        try {
+            val (current, readFailed) = readForStatus()
+            if (readFailed) return@synchronized false
+            val span = EntryParser.findEntrySpan(current, key) ?: return@synchronized false
+            val newLines = EntryParser.buildUpdatedLines(current.lines(), span, newContent)
+            atomicWrite(newLines.joinToString("\n").toByteArray(Charsets.UTF_8))
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to update entry", e)
+            false
+        }
+    }
+
+    /** 批量追加（TD-059）：持锁 → 读 → 规划（按 key 去重）→ 一次 atomicWrite；null ⟺ 操作未发生。 */
+    override fun appendMissingEntries(entries: List<ParsedEntry>): AppendBatchResult? =
+        synchronized(FileOperationLock) {
+            try {
+                val (current, readFailed) = readForStatus()
+                if (readFailed) return@synchronized null // 读失败中止不写（TD-012）
+                val (newContent, result) = EntryParser.buildContentWithAppendedMissing(current, entries)
+                if (result.added == 0) return@synchronized result // 全部已存在：免写
+                if (atomicWrite(newContent.toByteArray(Charsets.UTF_8))) result else null
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to append entries", e)
+                null
+            }
+        }
+
     override fun writeAll(content: String): Boolean = synchronized(FileOperationLock) {
         atomicWrite(content.toByteArray(Charsets.UTF_8))
     }
 
     /**
      * 原子写入（v1.1）：写同目录临时文件 → fsync → rename → 失败 fallback 覆写。
-     * - 同目录 createTempFile 避免 rename 跨文件系统 EXDEV。
-     * - 写前清理上次崩溃残留的孤儿 tmp（`file.name + ".tmp"` 前缀）。
+     * - 同目录临时件避免 rename 跨文件系统 EXDEV。
+     * - 写前清理上次崩溃残留的孤儿临时件：只认本文件的临时件命名（精确匹配，TD-074）。
+     * - 全程包异常：建临时文件失败（目录只读、空间满）同样返回 false，不向外抛（TD-076）。
      * - 调用方须已持 FileOperationLock（本方法不再加锁，避免重复；JVM 内置锁可重入）。
      */
     private fun atomicWrite(content: ByteArray): Boolean {
         val parent = file.parentFile ?: return false
-        if (!parent.exists()) parent.mkdirs()
-        parent.listFiles { f -> f.name.startsWith(file.name + ".tmp") }?.forEach { it.delete() }
-        val tmp = File.createTempFile(file.name + ".tmp_", ".md", parent)
+        var tmp: File? = null
         return try {
-            FileOutputStream(tmp).use { output ->
+            if (!parent.exists()) parent.mkdirs()
+            parent.listFiles { f -> isTempFileOf(file.name, f.name) }?.forEach { it.delete() }
+            val temp = File.createTempFile(file.name + TEMP_PREFIX, TEMP_SUFFIX, parent)
+            tmp = temp
+            FileOutputStream(temp).use { output ->
                 output.write(content)
                 output.fd.sync()
             }
-            if (tmp.renameTo(file)) {
+            if (temp.renameTo(file)) {
                 true
             } else {
                 // rename 失败 fallback：直接覆写（非原子，但尽力保数据）
                 FileOutputStream(file).use { it.write(content) }
-                tmp.delete()
+                temp.delete()
                 true
             }
         } catch (e: Exception) {
             Log.e(TAG, "atomicWrite failed", e)
-            tmp.delete()
+            tmp?.delete()
             false
         }
     }

@@ -74,10 +74,8 @@ interface MarkdownFileOperations {
     /**
      * Delete a specific entry by its timestamp.
      *
-     * NOTE: We use timestamp instead of index because:
-     * - Index changes after insert/delete operations, causing misalignment
-     * - Timestamp is the unique identifier of each entry, always accurate
-     * - Supports consecutive deletions and batch operations
+     * **过渡期遗留（架构评审批次一）**：按时间戳命中文件中靠前的那条——同一时间戳有多条时会删错
+     * （specs 110）。由 [deleteEntry]（按 [EntryKey]）取代；调用点切完后删除。
      *
      * @param timestamp The timestamp of the entry to delete (format: "YYYY-MM-DD HH:mm:ss")
      * @return true if successful, false otherwise
@@ -85,31 +83,56 @@ interface MarkdownFileOperations {
     fun deleteEntry(timestamp: String): Boolean
 
     /**
-     * 批量删除指定条目（需求 84(e)：按 timestamp|content 寻址，补齐 [deleteEntry] 仅按时间戳的缺口）。
+     * 删除 [key] 相等的条目（specs 110：单条删除按「时间戳＋内容」定位用户所操作的那条）。
+     * 委托 [deleteEntries]：**同 key 多条完全重复的条目全部删除**（102(b)）。
+     *
+     * @return 删除成功为 true；**未命中为 false**（不降级为按时间戳命中）
+     */
+    fun deleteEntry(key: EntryKey): Boolean = deleteEntries(setOf(key))?.let { it > 0 } == true
+
+    /**
+     * 批量删除指定条目（需求 84(e)：按 timestamp|content 寻址）。
      *
      * - 持 [FileOperationLock]；共享扫描（EntryParser.scanEntriesWithSpans）→ 一次原子写
      *   （不逐条写，200 条仅 1 次全文件写）。
-     * - 同 key 多条完全重复条目（历史数据理论存在）全部删除（幂等彻底）。
+     * - 同 key 多条完全重复条目全部删除（幂等彻底）。
      * - 读失败中止不写（TD-012 纪律：读失败 ≠ 空文件）。
      *
      * @return 实删条数；无命中返回 0。读失败或写失败返回 **null ⟺ 操作未发生**——
      *         对齐 [appendReturningTimestamp] 语义（弃 -1 哨兵：哨兵值是合法 Int，可能被
      *         下游当有效计数消费；null 类型上不可误用）。SAF 实现写失败时 .pending 残留，
-     *         下次读经 ensureConsistent 从 .bak 回滚（既有软恢复）。
+     *         下次读回滚到 .bak（既有软恢复）。
      */
     fun deleteEntries(keys: Set<EntryKey>): Int?
 
     /**
      * Update the content of an existing entry identified by its timestamp.
-     * The timestamp remains unchanged; only the content is replaced.
      *
-     * Thread-safe: uses FileOperationLock for atomicity.
+     * **过渡期遗留（架构评审批次一）**：按时间戳命中文件中靠前的那条（specs 110）。
+     * 由 [updateEntry]（按 [EntryKey]）取代；调用点切完后删除。
      *
      * @param timestamp The timestamp identifying the entry (format: "YYYY-MM-DD HH:mm:ss")
      * @param newContent The new content to replace the old content
      * @return true if successful, false if entry not found or write failed
      */
     fun updateEntry(timestamp: String, newContent: String): Boolean
+
+    /**
+     * 把 [key] 相等的**首个**条目的内容替换为 [newContent]，时间戳不变（specs 110）。
+     * 同一时间戳、内容不同的多条互不干扰；完全相同的重复条目编辑其中靠前的一条。
+     *
+     * @return 成功为 true；**未命中、读失败或写失败为 false**（不落盘、不降级为按时间戳命中）
+     */
+    fun updateEntry(key: EntryKey, newContent: String): Boolean
+
+    /**
+     * 批量追加（TD-059，归档／主题恢复路径）：单次持 [FileOperationLock]——一次读、按 [EntryKey] 去重
+     * （目标已有的与本批内重复的跳过）、**一次写**。保留各条目的原时间戳，按传入顺序追加。
+     *
+     * @return 实追加数与跳过数；全部已存在时 `added == 0` 且不写文件。
+     *         读失败或写失败返回 **null ⟺ 操作未发生**（全有或全无，没有「追加了一半」）。
+     */
+    fun appendMissingEntries(entries: List<ParsedEntry>): AppendBatchResult?
 
     /**
      * Write all content to the file, replacing existing content.
@@ -123,23 +146,15 @@ interface MarkdownFileOperations {
 
     /**
      * Append content with an EXPLICIT timestamp（v1.1）。
-     * 用于归档恢复等需保留原时间戳的场景（使 `timestamp|content` 去重生效）。
+     * 用于需保留原时间戳的单条追加。**不去重**——恢复等需要去重的批量路径用 [appendMissingEntries]。
      *
      * 单调唯一性不在本方法强制（时间戳由调用方决定）；只有 [append]（now 路径）
      * 通过 EntryParser.nextTimestamp 保证文件内严格单调递增。
      *
-     * 默认实现委托给 [append]（忽略时间戳，临时占位，由 FileBased/Saf 在 T-008/T-011 覆写为真正保留时间戳）。
+     * 默认实现委托给 [append]（忽略时间戳，临时占位，由 FileBased/Saf 覆写为真正保留时间戳）。
      * @return true if successful, false otherwise
      */
     fun appendEntry(timestamp: String, content: String): Boolean = append(content)
-
-    /**
-     * 读取全部内容并剥离 ZWSP 隔离标记（v1.1）——供"离开应用"的出口（复制/分享）使用。
-     * 内部解析请用 [readAll]（保留标记，由 EntryParser.parse 在解析时剥离还原）。
-     *
-     * 默认实现 = [readAll] + EntryParser.stripIsolationMarkers。
-     */
-    fun readAllForExternal(): String = EntryParser.stripIsolationMarkers(readAll())
 
     /**
      * 读取全部内容并附带恢复/失败标志（v1.1；failed 为 TD-012 新增）。SAF 软恢复发生时

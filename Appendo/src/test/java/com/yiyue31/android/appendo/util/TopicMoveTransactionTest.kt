@@ -403,7 +403,10 @@ class TopicMoveTransactionTest {
         override fun initHeader() = delegate.initHeader()
         override fun deleteEntry(timestamp: String) = delegate.deleteEntry(timestamp)
         override fun deleteEntries(keys: Set<EntryKey>) = delegate.deleteEntries(keys)
+        override fun deleteEntry(key: EntryKey) = delegate.deleteEntry(key)
         override fun updateEntry(timestamp: String, newContent: String) = delegate.updateEntry(timestamp, newContent)
+        override fun updateEntry(key: EntryKey, newContent: String) = delegate.updateEntry(key, newContent)
+        override fun appendMissingEntries(entries: List<ParsedEntry>) = delegate.appendMissingEntries(entries)
         override fun writeAll(content: String) = delegate.writeAll(content)
         override fun appendEntry(timestamp: String, content: String) = delegate.appendEntry(timestamp, content)
     }

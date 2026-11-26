@@ -1,0 +1,418 @@
+package com.yiyue31.android.appendo.util
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/**
+ * SafMarkdownFile 软恢复（架构评审批次一，TD-057/058）。
+ *
+ * 经 I/O 缝在纯 JVM 上跑真实的恢复逻辑：主文档是内存实现 [FakeSafIo]，恢复件是临时目录里的真文件。
+ * 每次操作都新建句柄（与生产一致）——恢复状态只存在于磁盘上的恢复件里。
+ */
+class SafMarkdownFileTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    /** 内存 SAF 文档：模拟 provider 的可读／可写／读写失败。 */
+    private class FakeSafIo(var text: String? = "") : SafDocumentIo {
+        var readable = true
+        var writable = true
+
+        /** 接下来 N 次主文档写入失败（不改动内容）。 */
+        var failNextWrites = 0
+
+        /** 记录写进主文档的内容（恢复回写与正常写入都在内）。 */
+        val writes = mutableListOf<String>()
+
+        override fun read(): String? = if (readable) text else null
+
+        override fun write(content: String): Boolean {
+            if (!writable) return false
+            if (failNextWrites > 0) {
+                failNextWrites--
+                return false
+            }
+            writes += content
+            text = content
+            return true
+        }
+
+        override fun exists(): Boolean = readable
+    }
+
+    private class NoopSafIo : SafDocumentIo {
+        override fun read(): String? = null
+        override fun write(content: String): Boolean = false
+        override fun exists(): Boolean = false
+    }
+
+    private val io = FakeSafIo()
+    private val hash = 424242
+    private val dir: File get() = tmp.root
+    private val syncs = mutableListOf<File>()
+
+    private fun md() = SafMarkdownFile(io, dir, hash) { syncs += it }
+
+    private val bakFile get() = SafRecoveryFiles.backup(dir, hash)
+    private val pendingFile get() = SafRecoveryFiles.pending(dir, hash)
+    private val header = MarkdownFormatter.FILE_HEADER
+    private val tsA = "2026-07-20 09:00:00.000"
+    private val tsB = "2026-07-20 10:00:00.000"
+    private val entryA = EntryParser.format(tsA, "甲")
+    private val entryB = EntryParser.format(tsB, "乙")
+    private val goodContent = header + entryA + entryB
+    private val partialContent = goodContent.substring(0, goodContent.length / 2)
+
+    /** 模拟「写主文档时被杀或断电」：备份与标记已落盘，主文档停在半写内容。 */
+    private fun simulateInterruptedWrite() {
+        bakFile.writeText(goodContent)
+        pendingFile.writeText(goodContent.toByteArray(Charsets.UTF_8).size.toString())
+        io.text = partialContent
+        io.writes.clear()
+    }
+
+    // ==================== 写入协议 ====================
+
+    @Test
+    fun append_backupHoldsPreWriteContent_markerClearedAfterSuccess() {
+        io.text = header + entryA
+
+        assertTrue(md().append("乙"))
+
+        assertEquals(listOf("甲", "乙"), EntryParser.parse(io.text!!).map { it.content })
+        assertFalse("成功后标记已删", pendingFile.exists())
+        assertEquals("备份＝写前内容", header + entryA, bakFile.readText())
+        assertTrue("备份落盘后、删标记后各同步一次目录", syncs.size >= 2)
+    }
+
+    @Test
+    fun append_mainWriteFails_returnsFalse_markerRecordsBackupBytes_nextReadRollsBack() {
+        io.text = header + entryA
+        io.writable = false
+
+        assertFalse(md().append("乙"))
+
+        assertTrue(pendingFile.exists())
+        assertEquals("标记记下备份的字节数", bakFile.length().toString(), pendingFile.readText())
+        assertEquals(header + entryA, bakFile.readText())
+
+        io.writable = true
+        val result = md().readAllWithStatus()
+        assertFalse(result.failed)
+        assertTrue(result.recovered)
+        assertEquals(header + entryA, result.content)
+        assertFalse(pendingFile.exists())
+    }
+
+    // ==================== 恢复判定 ====================
+
+    @Test
+    fun readAfterInterruptedWrite_rollsBackAndReportsRecovered() {
+        simulateInterruptedWrite()
+
+        val result = md().readAllWithStatus()
+
+        assertEquals(goodContent, result.content)
+        assertTrue(result.recovered)
+        assertFalse(result.failed)
+        assertEquals("主文档已回到写前状态", goodContent, io.text)
+        assertFalse(pendingFile.exists())
+    }
+
+    @Test
+    fun recoveryWriteFails_reportsFailed_keepsMarker_backupUntouched() {
+        // TD-057：回写失败此前被当成「已恢复」——标记照删、recovered=true
+        simulateInterruptedWrite()
+        io.writable = false
+
+        val result = md().readAllWithStatus()
+
+        assertTrue("回写失败按读失败上报", result.failed)
+        assertFalse("不得报「已恢复」", result.recovered)
+        assertEquals("", result.content)
+        assertTrue("标记必须留着", pendingFile.exists())
+        assertEquals(goodContent, bakFile.readText())
+        assertEquals("主文档未被触碰", partialContent, io.text)
+    }
+
+    @Test
+    fun afterFailedRecovery_nextWriteRestoresFirst_backupNeverContainsPartialContent() {
+        // TD-057 核心：半写的主文档不能经下一次写入固化进 .bak（唯一好副本会就此丢失）
+        simulateInterruptedWrite()
+        io.failNextWrites = 1
+        assertTrue(md().readAllWithStatus().failed)
+
+        assertTrue("下一次写路径先完成回滚，再在完好的内容上追加", md().append("新条目"))
+
+        assertEquals(listOf("甲", "乙", "新条目"), EntryParser.parse(io.text!!).map { it.content })
+        assertEquals(".bak 基于回滚后的完好内容", goodContent, bakFile.readText())
+    }
+
+    @Test
+    fun afterFailedRecovery_recoversOnceWritableAgain() {
+        simulateInterruptedWrite()
+        io.writable = false
+        assertTrue(md().readAllWithStatus().failed)
+
+        io.writable = true
+        val result = md().readAllWithStatus()
+
+        assertTrue(result.recovered)
+        assertEquals(goodContent, result.content)
+    }
+
+    @Test
+    fun whileRecoveryIsImpossible_allWritesAreRefused_backupUntouched() {
+        simulateInterruptedWrite()
+        io.writable = false
+
+        val handle = md()
+        assertTrue(handle.readAllWithStatus().failed)
+        assertNull(handle.appendReturningTimestamp("x"))
+        assertFalse(handle.appendEntry(tsA, "x"))
+        assertFalse(handle.updateEntry(EntryKey(tsA, "甲"), "y"))
+        assertNull(handle.deleteEntries(setOf(EntryKey(tsA, "甲"))))
+        assertNull(handle.appendMissingEntries(listOf(ParsedEntry("2026-07-21 00:00:00.000", "x"))))
+        assertFalse(handle.clear())
+        assertFalse(handle.writeAll("z"))
+        assertEquals("备份仍是完好的写前内容", goodContent, bakFile.readText())
+        assertTrue(pendingFile.exists())
+    }
+
+    @Test
+    fun markerWithoutBackup_clearsMarker_noRecovery() {
+        pendingFile.writeText("123")
+        io.text = header + entryA
+
+        val result = md().readAllWithStatus()
+
+        assertFalse(result.failed)
+        assertFalse(result.recovered)
+        assertEquals(header + entryA, result.content)
+        assertFalse(pendingFile.exists())
+    }
+
+    // ==================== 写入协议的断电分支 ====================
+
+    @Test
+    fun truncatedBackup_reportsFailed_keepsMainAndRecoveryFiles() {
+        // 标记在、备份没落盘（或日后被截短）：回写等于把残缺的备份盖到主文档上
+        simulateInterruptedWrite()
+        bakFile.writeText(goodContent.substring(0, 10))
+
+        val result = md().readAllWithStatus()
+
+        assertTrue(result.failed)
+        assertFalse(result.recovered)
+        assertEquals("主文档未被触碰", partialContent, io.text)
+        assertTrue(pendingFile.exists())
+        assertTrue(bakFile.exists())
+        assertFalse("恢复件不释放", md().releaseRecoveryFiles())
+    }
+
+    @Test
+    fun legacyMarker_withoutRecordedLength_withFullBackup_rollsBack() {
+        // 旧版本留下的标记：内容为空、没有字节数记录
+        bakFile.writeText(goodContent)
+        pendingFile.writeText("")
+        io.text = partialContent
+
+        val result = md().readAllWithStatus()
+
+        assertTrue(result.recovered)
+        assertEquals(goodContent, result.content)
+    }
+
+    @Test
+    fun legacyMarker_withoutRecordedLength_withEmptyBackup_keepsMain() {
+        // 旧版本写 .bak 不落盘：空备份不可信。而它对应的写前状态本就是空文档——主文档至少不比它差
+        bakFile.writeText("")
+        pendingFile.writeText("")
+        io.text = header + entryA
+
+        val result = md().readAllWithStatus()
+
+        assertFalse(result.recovered)
+        assertFalse(result.failed)
+        assertEquals(header + entryA, result.content)
+        assertFalse(pendingFile.exists())
+    }
+
+    @Test
+    fun verifiedEmptyBackup_rollsBackToBlank() {
+        // 新协议下字节数核对通过的空备份是可信的：写前文档本就为空
+        bakFile.writeText("")
+        pendingFile.writeText("0")
+        io.text = header + entryA
+
+        val result = md().readAllWithStatus()
+
+        assertTrue(result.recovered)
+        assertEquals("", result.content)
+    }
+
+    // ==================== 清空 ====================
+
+    @Test
+    fun clear_afterInterruptedWrite_doesNotResurrectClearedContent() {
+        // 旧实现的 clear 不消费标记：清空后的下次读会把已清空的内容恢复回来
+        simulateInterruptedWrite()
+
+        assertTrue(md().clear())
+
+        assertEquals(header, io.text)
+        assertFalse(pendingFile.exists())
+        val result = md().readAllWithStatus()
+        assertFalse(result.recovered)
+        assertEquals("下次读仍是清空后的状态", header, result.content)
+    }
+
+    // ==================== 释放恢复件（TD-058） ====================
+
+    @Test
+    fun releaseRecoveryFiles_consumesPendingThenDeletes() {
+        simulateInterruptedWrite()
+
+        assertTrue(md().releaseRecoveryFiles())
+
+        assertEquals("先恢复到一致状态", goodContent, io.text)
+        assertFalse(bakFile.exists())
+        assertFalse(pendingFile.exists())
+    }
+
+    @Test
+    fun releaseRecoveryFiles_noPending_deletesStaleBackup() {
+        bakFile.writeText("stale")
+        io.text = header
+
+        assertTrue(md().releaseRecoveryFiles())
+
+        assertFalse(bakFile.exists())
+        assertEquals(header, io.text)
+    }
+
+    @Test
+    fun releaseRecoveryFiles_whenRecoveryImpossible_keepsBothFiles_thenSelfHeals() {
+        // TD-058：旧实现无条件删除恢复件——尚未回滚的半写状态就此失去恢复入口
+        simulateInterruptedWrite()
+        io.writable = false
+
+        assertFalse(md().releaseRecoveryFiles())
+
+        assertTrue(bakFile.exists())
+        assertTrue(pendingFile.exists())
+        assertEquals(goodContent, bakFile.readText())
+
+        // 日后重新选回该文件、访问恢复：下次读自愈
+        io.writable = true
+        val result = md().readAllWithStatus()
+        assertTrue(result.recovered)
+        assertEquals(goodContent, result.content)
+        assertFalse(pendingFile.exists())
+    }
+
+    // ==================== 读失败 ====================
+
+    @Test
+    fun readFailure_reportsFailed_andCreatesNoRecoveryFiles() {
+        io.readable = false
+        val handle = md()
+
+        val result = handle.readAllWithStatus()
+        assertTrue(result.failed)
+        assertEquals("", result.content)
+        assertNull(handle.appendReturningTimestamp("x"))
+        assertFalse(handle.appendEntry(tsA, "x"))
+        assertFalse(handle.updateEntry(EntryKey(tsA, "甲"), "y"))
+        assertFalse(handle.writeAll("z"))
+        assertFalse("读失败不得留下备份与标记", bakFile.exists())
+        assertFalse(pendingFile.exists())
+        assertTrue(io.writes.isEmpty())
+    }
+
+    @Test
+    fun unreadableDocument_exists_isFalse() {
+        io.readable = false
+        assertFalse(md().exists())
+        io.readable = true
+        assertTrue(md().exists())
+    }
+
+    // ==================== 按 key 寻址（specs 110）与批量追加（TD-059） ====================
+
+    @Test
+    fun keyAddressing_sameTimestamp_deleteAndEditOnlyTheAddressedEntry() {
+        val md = md()
+        md.writeAll(header + entryA)
+        md.appendEntry(tsA, "乙") // 与「甲」同时间戳
+
+        assertTrue(md.updateEntry(EntryKey(tsA, "乙"), "乙改"))
+        assertEquals(listOf("甲", "乙改"), EntryParser.parse(io.text!!).map { it.content })
+        assertFalse("内容已变＝未命中，不降级为按时间戳命中", md.updateEntry(EntryKey(tsA, "乙"), "x"))
+
+        assertTrue(md.deleteEntry(EntryKey(tsA, "乙改")))
+        assertEquals(listOf("甲"), EntryParser.parse(io.text!!).map { it.content })
+        assertFalse(md.deleteEntry(EntryKey(tsA, "不存在")))
+    }
+
+    @Test
+    fun appendMissingEntries_singleWrite_dedupsAndCounts() {
+        io.text = header + entryA
+
+        val result = md().appendMissingEntries(
+            listOf(
+                ParsedEntry(tsA, "甲"),
+                ParsedEntry(tsB, "乙"),
+                ParsedEntry(tsB, "乙")
+            )
+        )
+
+        assertEquals(AppendBatchResult(added = 1, skipped = 2), result)
+        assertEquals("主文档只写一次", 1, io.writes.size)
+        assertEquals(listOf("甲", "乙"), EntryParser.parse(io.text!!).map { it.content })
+        assertFalse(pendingFile.exists())
+    }
+
+    @Test
+    fun appendMissingEntries_allPresent_returnsZeroAdded_withoutWrite() {
+        io.text = header + entryA
+
+        assertEquals(AppendBatchResult(0, 1), md().appendMissingEntries(listOf(ParsedEntry(tsA, "甲"))))
+
+        assertTrue(io.writes.isEmpty())
+        assertFalse("无需写：不留备份与标记", bakFile.exists())
+    }
+
+    @Test
+    fun appendMissingEntries_mainWriteFails_returnsNull_markerLeftForRollback() {
+        io.text = header + entryA
+        io.writable = false
+
+        assertNull(md().appendMissingEntries(listOf(ParsedEntry(tsB, "乙"))))
+
+        assertEquals("全有或全无：主文档未变", header + entryA, io.text)
+        assertTrue(pendingFile.exists())
+    }
+
+    @Test
+    fun recoveryFileNames_areDerivedFromUriHash() {
+        assertEquals("appendo_saf_424242_bak", SafRecoveryFiles.backup(dir, 424242).name)
+        assertEquals("appendo_saf_424242_pending", SafRecoveryFiles.pending(dir, 424242).name)
+        assertEquals("appendo_saf_-7_bak", SafRecoveryFiles.backup(dir, -7).name)
+    }
+
+    @Test
+    fun noopDocument_everyOperationReportsFailure() {
+        val handle = SafMarkdownFile(NoopSafIo(), dir, hash) {}
+        assertTrue(handle.readAllWithStatus().failed)
+        assertFalse(handle.initHeader())
+        assertFalse(handle.exists())
+    }
+}
