@@ -4,9 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
-import android.os.Build
 import androidx.documentfile.provider.DocumentFile
 import com.yiyue31.android.appendo.util.MarkdownFormatter
+import com.yiyue31.android.appendo.util.SafMarkdownFile
 import java.io.File
 
 class FileRepository(private val context: Context) {
@@ -23,6 +23,9 @@ class FileRepository(private val context: Context) {
         private const val KEY_FILE_URI = "file_uri"
         private const val KEY_FILE_LAST_MODIFIED = "file_last_modified"
         private const val DEFAULT_FILENAME = "Appendo.md"
+        /** 数据文件须可读写，授权须可持久化（minSdk 26，两常量均可用）。 */
+        private val PERSISTED_URI_FLAGS: Int =
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
     }
 
     /**
@@ -66,24 +69,38 @@ class FileRepository(private val context: Context) {
     }
 
     /**
-     * Save the file URI and switch to SAF mode
+     * 切换数据文件到 [uri]（specs 108(a)）：**先校验后切换**——校验不过则配置与授权均不变。
+     *
+     * 1. 写探针：以不截断的写模式打开文档并立即关闭（不可写即失败）；
+     * 2. 取得可持久化的读写授权（此前排在写配置之后且无异常处理，选到只读文档会崩溃并把配置留成
+     *    自定义目录模式——TD-080）；
+     * 3. 提交：旧 URI 的恢复件先消费（消费不了也不中止切换，恢复件原样保留），再写配置。
+     *
+     * 有 I/O，调用方须在后台线程调用。
+     *
+     * @return 是否已切换；false 时提示「该文件不可写，未切换」
      */
-    fun saveFileUri(uri: Uri) {
-        // 切换前清旧 SAF 文件的恢复文件（v1.1）
+    fun saveFileUri(uri: Uri): Boolean {
+        val resolver = context.contentResolver
+        return switchFileGuarded(
+            target = uri,
+            probeWritable = { resolver.openFileDescriptor(it, "w")?.use { } ?: error("openFileDescriptor returned null") },
+            persistPermission = { resolver.takePersistableUriPermission(it, PERSISTED_URI_FLAGS) },
+            commit = { commitFileUri(uri) },
+            releasePermission = { resolver.releasePersistableUriPermission(it, PERSISTED_URI_FLAGS) }
+        )
+    }
+
+    private fun commitFileUri(newUri: Uri) {
+        // 切换前处置旧文件的恢复件（TD-058）：消费不了就留着——文件名按 URI 派生，重新选回时自愈。
+        // 这一步失败不得中止切换：否则失效态下改选别的文件会被永远挡住。
         val oldUri = if (isUsingSAF()) getFileUri() else null
-        if (oldUri != null && oldUri != uri) clearSafRecoveryFiles(oldUri)
+        if (oldUri != null && oldUri != newUri) releaseSafRecoveryFiles(oldUri)
 
         prefs.edit()
             .putBoolean(KEY_USE_SAF, true)
-            .putString(KEY_FILE_URI, uri.toString())
+            .putString(KEY_FILE_URI, newUri.toString())
             .apply()
-
-        // Take persistable URI permission
-        val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            context.contentResolver.takePersistableUriPermission(uri, takeFlags)
-        }
     }
 
     /**
@@ -91,12 +108,14 @@ class FileRepository(private val context: Context) {
      *
      * IMPORTANT: Clears preferences BEFORE releasing permissions to prevent
      * race condition where app crash between operations causes permanent URI loss.
+     *
+     * 恢复件先消费再清理（TD-058）：此前无条件删除，尚未回滚的半写状态会就此失去恢复入口。
+     * 有 I/O（可能回写主文件），主线程调用方须放到后台线程。
      */
     fun clearFileUri() {
         val uri = if (isUsingSAF()) getFileUri() else null
 
-        // 清该 URI 的 SAF 恢复文件（.bak/.pending），防切换后串档（v1.1）
-        if (uri != null) clearSafRecoveryFiles(uri)
+        if (uri != null) releaseSafRecoveryFiles(uri)
 
         // First clear preferences to switch mode - this prevents race condition
         prefs.edit()
@@ -107,9 +126,7 @@ class FileRepository(private val context: Context) {
         // Then release permission (failure is acceptable, prefs already cleared)
         if (uri != null) {
             try {
-                val releaseFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                                   Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                context.contentResolver.releasePersistableUriPermission(uri, releaseFlags)
+                context.contentResolver.releasePersistableUriPermission(uri, PERSISTED_URI_FLAGS)
             } catch (e: Exception) {
                 // Permission may not be held, ignore - prefs already cleared
             }
@@ -117,13 +134,14 @@ class FileRepository(private val context: Context) {
     }
 
     /**
-     * 清指定 SAF URI 的 .bak/.pending 恢复文件（应用私有目录，文件名按 URI 哈希派生）。v1.1。
+     * 处置 [uri] 的恢复件（`.bak`／`.pending`）：先把该文件恢复到一致状态，成功才删。
+     * 恢复不了（典型：授权已失效、回写失败）则两件原样保留，下次能访问该文件时由读写路径自愈。
      */
-    private fun clearSafRecoveryFiles(uri: Uri) {
+    private fun releaseSafRecoveryFiles(uri: Uri) {
         try {
-            val prefix = "appendo_saf_${uri.hashCode()}_"
-            context.filesDir.listFiles { f -> f.name.startsWith(prefix) }?.forEach { it.delete() }
-        } catch (_: Exception) {
+            SafMarkdownFile(context, uri).releaseRecoveryFiles()
+        } catch (e: Exception) {
+            // 处置失败不影响切换或回退本身
         }
     }
 
@@ -191,5 +209,32 @@ class FileRepository(private val context: Context) {
         } catch (e: Exception) {
             true
         }
+    }
+}
+
+/**
+ * 「先校验后切换」的编排（specs 108(a)、TD-080）：三步任一失败即返回 false，配置不变，并释放可能已取得的授权。
+ * 网关以 lambda 注入，JVM 可直测；[T] 是 URI 这类句柄类型。
+ *
+ * @param probeWritable 写探针：不可写时抛异常
+ * @param persistPermission 取持久化授权：不可持久化时抛异常
+ * @param commit 切换配置；只在两步校验都通过后调用一次
+ * @param releasePermission 失败回滚：释放本函数执行过程中可能已取得的授权
+ */
+internal fun <T> switchFileGuarded(
+    target: T,
+    probeWritable: (T) -> Unit,
+    persistPermission: (T) -> Unit,
+    commit: () -> Unit,
+    releasePermission: (T) -> Unit
+): Boolean {
+    return try {
+        probeWritable(target)
+        persistPermission(target)
+        commit()
+        true
+    } catch (e: Exception) {
+        runCatching { releasePermission(target) }
+        false
     }
 }
