@@ -19,9 +19,14 @@ android {
     }
 
     buildTypes {
-        release {
-            isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        // 验收包（TD-069）：与日常包并存安装——applicationId 加后缀、桌面与分享面板显示「Appendo QA」，
+        // 真机验收不再打在真实笔记上。与 debug 同源（可调试、debug 签名）。
+        // 发布形态是 debug 包（architecture.md §7）；原 release 块引用从未入库的 proguard-rules.pro，已删（TD-089）。
+        create("qa") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            resValue("string", "app_name", "Appendo QA")
         }
     }
 
