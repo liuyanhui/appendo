@@ -6,6 +6,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeFormatterBuilder
 import java.time.temporal.ChronoField
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /**
@@ -21,17 +22,19 @@ import java.util.Locale
  *   [isSkippableLine]）**的行，写入时（[format]）加 [ISOLATION_MARKER] 前缀；读取时（[parse]）
  *   该行因前缀不匹配边界、被当作内容，并在收集时剥离前缀还原原文。用户自有的、非此类行的
  *   ZWSP 不受影响（specs 38；TD-015 扩展）。
- * - **单调防碰撞**：[nextTimestamp] 保证文件内时间戳严格递增唯一（仅 append() now 路径）。
+ * - **单调防碰撞**：[nextTimestamp] 保证文件内时间戳严格递增唯一（仅 append() now 路径）；
+ *   取「当前时间」与「文件内末条＋1 毫秒」的较大者，「末条」指文件位置上最后一条（specs 112）。
  * - **同源扫描（T-01）**：[scanEntriesWithSpans] 一次遍历产出条目＋行区间，[parse] 是其薄包装；
- *   批量删除（T-02）消费同一区间——读/删边界单一权威定义（设计 §6.3 路径 1）。
- * - **边界算法不依赖唯一性**：[findEntryBounds] 按首条匹配 + 区间，保留"找首条"语义。
+ *   批量删除（T-02）与单条编辑（[findEntrySpan]）消费同一区间——读/删/改边界单一权威定义。
+ * - **条目按 key 寻址**（specs 110）：单条编辑与删除以 `timestamp|content`（[EntryKey]）定位用户所操作的
+ *   那条，同一时间戳、内容不同的两条互不干扰；完全相同的重复条目共享 key（编辑取首个，删除全删）。
  *
- * 时间戳时区沿用原 SimpleDateFormat 的系统默认时区（[timestampZone]），保证新旧条目格式一致。
+ * 时间戳时区沿用原 SimpleDateFormat 的系统默认时区（[currentZone]，每次写入时读取），保证新旧条目格式一致。
  */
 object EntryParser {
 
     /** 内容隔离标记（零宽空格 U+200B）：仅加在"恰好匹配时间戳标记格式"的内容行首。 */
-    const val ISOLATION_MARKER = "​"
+    const val ISOLATION_MARKER = "\u200B"
 
     private const val TIMESTAMP_LINE_PREFIX = "## "
 
@@ -39,8 +42,11 @@ object EntryParser {
     private val TIMESTAMP_LINE_REGEX =
         Regex("^## \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(\\.\\d{1,3})?$")
 
-    /** 时间戳时区（系统默认，与原 SimpleDateFormat 行为一致）。internal 供测试构造期望值。 */
-    internal val timestampZone: ZoneId = ZoneId.systemDefault()
+    /**
+     * 时间戳时区（系统默认，与原 SimpleDateFormat 行为一致）。**每次调用重新读取**而不是在类加载时
+     * 冻结：进程存活期间换时区后，写入立即按新时区（TD-077）。
+     */
+    internal fun currentZone(): ZoneId = ZoneId.systemDefault()
 
     /** 写入用，固定 3 位毫秒。internal 供测试构造期望值。 */
     internal val timestampFormatter: DateTimeFormatter =
@@ -170,14 +176,12 @@ object EntryParser {
      *
      * 语义（设计 §6.3 定稿）：
      * - 空 keys / 无命中 → 返回原文（逐字节不变）与 0，早退不做任何重排/换行归一；
-     * - 命中区间整体删除；区间前一行恰为 [MarkdownFormatter.SEPARATOR_LINE] 时连带删除
-     *   （引用常量，不硬编码 `"---"`——既有 [buildDeletedLines] 的硬编码是已登记规避项，不在本特性修改）；
+     * - 命中区间整体删除；区间前一行恰为 [MarkdownFormatter.SEPARATOR_LINE] 时连带删除（引用常量）；
      * - 空内容区域不产出 ScannedEntry（无 key）→ 不可被删、原样保留；
      * - 全删归一化：删除后剩余内容 parse 得 0 条条目 → 输出恰为 [MarkdownFormatter.FILE_HEADER]
      *   （89(m)：主文件恰为 `# Appendo\n`，常量含尾换行）。归一化只发生在删空分支，非全删不重排；
      * - 同 key 多条完全重复条目全部删除，实删计数含每一条；
-     * - 重构按 content.lines() → 删区间 → join("\n")，与既有 deleteEntry 写路径同构：
-     *   CRLF 归一为 LF、尾换行随 lines() 语义（末空行元素）。
+     * - 按 content.lines() → 删区间 → join("\n")：CRLF 归一为 LF、尾换行随 lines() 语义（末空行元素）。
      */
     fun buildContentWithoutEntries(content: String, keys: Set<EntryKey>): Pair<String, Int> {
         if (keys.isEmpty()) return content to 0
@@ -189,7 +193,7 @@ object EntryParser {
         for (hit in hits) {
             val deleteFrom =
                 if (hit.startLine > 0 && lines[hit.startLine - 1] == MarkdownFormatter.SEPARATOR_LINE) {
-                    hit.startLine - 1 // 前导分隔线连带（引用常量，勿硬编码 "---"）
+                    hit.startLine - 1 // 前导分隔线连带
                 } else {
                     hit.startLine
                 }
@@ -203,16 +207,48 @@ object EntryParser {
         }
     }
 
+    // ==================== 批量追加规划（TD-059：恢复路径一次读、去重、一次写）====================
+
+    /**
+     * 规划把 [entries] 中目标里**尚不存在**的条目接到 [current] 之后的全文与计数（纯函数）。
+     *
+     * - 去重按 [EntryKey]（parse 产物语义）：目标已有的与本批内重复的都计入 `skipped`，各只算一次；
+     * - 追加保持传入顺序与原时间戳（与 `appendEntry` 同），空白文档以 [MarkdownFormatter.FILE_HEADER] 起步；
+     * - `added == 0` 时返回原文（逐字节不变），调用方据此免写。
+     *
+     * 调用方（存储层）须在同一次持锁内读取 [current] 并写回，去重才对并发写入成立。
+     */
+    fun buildContentWithAppendedMissing(
+        current: String,
+        entries: List<ParsedEntry>
+    ): Pair<String, AppendBatchResult> {
+        val present = scanEntriesWithSpans(current).mapTo(mutableSetOf()) { EntryKey.of(it.entry) }
+        var added = 0
+        var skipped = 0
+        val appended = StringBuilder()
+        for (entry in entries) {
+            if (!present.add(EntryKey.of(entry))) {
+                skipped++
+                continue
+            }
+            added++
+            appended.append(format(entry.rawTimestamp, entry.content))
+        }
+        if (added == 0) return current to AppendBatchResult(added = 0, skipped = skipped)
+        val full = if (current.isBlank()) MarkdownFormatter.FILE_HEADER + appended else current + appended
+        return full to AppendBatchResult(added = added, skipped = skipped)
+    }
+
     // ==================== 写侧：format / nextTimestamp / strip（T-003）====================
 
-    /** 把 [Instant] 格式化为时间戳字符串（系统默认时区，固定 3 位毫秒）。 */
+    /** 把 [Instant] 格式化为时间戳字符串（当前系统时区，固定 3 位毫秒）。 */
     internal fun formatTimestamp(instant: Instant): String =
-        timestampFormatter.format(LocalDateTime.ofInstant(instant, timestampZone))
+        timestampFormatter.format(LocalDateTime.ofInstant(instant, currentZone()))
 
     /** 把时间戳字符串解析为 [Instant]；不匹配返回 null。 */
     internal fun parseTimestampToInstant(ts: String): Instant? =
         runCatching {
-            LocalDateTime.parse(ts, timestampReadFormatter).atZone(timestampZone).toInstant()
+            LocalDateTime.parse(ts, timestampReadFormatter).atZone(currentZone()).toInstant()
         }.getOrNull()
 
     /** 把 raw 时间戳转为显示用（剥离毫秒段）：`yyyy-MM-dd HH:mm:ss`。秒级原样返回。 */
@@ -252,15 +288,21 @@ object EntryParser {
 
     /**
      * 计算下一条目的时间戳，保证文件内严格递增唯一（单调防碰撞，仅 append() now 路径）。
-     * 反向扫描最后一条时间戳；新 = max(now, last+1ms)；parse 失败/无时间戳则 fallback 为 now。
+     * 反向扫描文件位置上最后一条时间戳；新 = max(now, last+1ms)；parse 失败/无时间戳则 fallback 为 now。
+     *
+     * [now] **先截断到毫秒再比较**：输出只有毫秒精度，用全精度比较时，落在末条之后不足一毫秒的 now
+     * 会被判为「晚于末条」，截断输出后却与末条相同（TD-034）。
+     *
+     * 已知约束（specs 112）：系统时钟回拨或向西换时区后，新条目接续末条递增直到真实时间追上。
      */
     fun nextTimestamp(content: String, now: Instant = Instant.now()): String {
         val lastTs = content.lines().asReversed()
             .firstOrNull { isTimestampLine(it) }
             ?.removePrefix(TIMESTAMP_LINE_PREFIX)
             ?.trim()
-        val base: Instant = lastTs?.let { parseTimestampToInstant(it) } ?: now.minusMillis(1)
-        val next = if (now.isAfter(base)) now else base.plusMillis(1)
+        val nowMs = now.truncatedTo(ChronoUnit.MILLIS)
+        val base: Instant = lastTs?.let { parseTimestampToInstant(it) } ?: nowMs.minusMillis(1)
+        val next = if (nowMs.isAfter(base)) nowMs else base.plusMillis(1)
         return formatTimestamp(next)
     }
 
@@ -331,11 +373,12 @@ object EntryParser {
 
     // ==================== 边界算法 + 恢复判定（T-004）====================
 
+    // —— 过渡期遗留（架构评审批次一）：按时间戳寻址的两个函数，只供接口上尚未删除的时间戳版
+    //    deleteEntry/updateEntry 使用；调用点切到 key 版后随之一并删除（设计 §3.3）。新代码勿用。 ——
+
     /**
-     * 定位匹配 [timestamp] 的条目在 [lines] 中的行范围。
-     * 返回 [IntRange]（闭区间 [first, last]），其 exclusive end = last + 1。
-     * 按首条匹配 + 到下一时间戳行（或文件末）作为区间；未找到返回 null。
-     * 不依赖唯一性——保留"找首条"语义，唯一性是优化而非正确性依赖。
+     * 定位匹配 [timestamp] 的条目在 [lines] 中的行范围（**按时间戳命中首条**——同时间戳多条时会命中错的
+     * 那条，specs 110 起由 [findEntrySpan] 取代）。返回 [IntRange]，exclusive end = last + 1。
      */
     fun findEntryBounds(lines: List<String>, timestamp: String): IntRange? {
         var startIndex = -1
@@ -353,18 +396,30 @@ object EntryParser {
         return if (startIndex >= 0) startIndex until lines.size else null
     }
 
-    /**
-     * 删除 [bounds] 指定条目后的新行列表。若条目前一行是 `---` 分隔线则一并删除（与原 deleteEntry 一致）。
-     */
+    /** 删除 [bounds] 指定条目后的新行列表（过渡期遗留，见 [findEntryBounds]）。 */
     fun buildDeletedLines(lines: List<String>, bounds: IntRange): List<String> {
         val endIndex = bounds.last + 1 // exclusive
         val deleteFrom =
-            if (bounds.first > 0 && lines[bounds.first - 1] == "---") bounds.first - 1 else bounds.first
+            if (bounds.first > 0 && lines[bounds.first - 1] == MarkdownFormatter.SEPARATOR_LINE) bounds.first - 1 else bounds.first
         return lines.toMutableList().also { it.subList(deleteFrom, endIndex).clear() }
     }
 
     /**
+     * 定位 [key] 相等的**首个**条目在 [content] 中的行区间（specs 110，单条编辑用）。
+     * 返回闭区间 [IntRange]（[first, last]），可直接交给 [buildUpdatedLines]；未命中返回 null。
+     *
+     * - 同一时间戳、内容不同的两条互不干扰：按 key（时间戳＋解析后内容）各定位各的；
+     * - 完全相同的重复条目共享 key，取文件中靠前的那条（specs 110 裁定）；
+     * - **未命中不降级**为按时间戳命中——时间戳在而内容已变，说明用户看到的条目已不存在。
+     */
+    fun findEntrySpan(content: String, key: EntryKey): IntRange? =
+        scanEntriesWithSpans(content)
+            .firstOrNull { EntryKey.of(it.entry) == key }
+            ?.let { it.startLine..it.endLineInclusive }
+
+    /**
      * 替换 [bounds] 指定条目的内容为 [newContent]（自动做 ZWSP 隔离，与 [format] 对称），保留原时间戳行。
+     * [bounds] 由 [findEntrySpan] 给出（闭区间，行号基于 [content].lines()）。
      */
     fun buildUpdatedLines(lines: List<String>, bounds: IntRange, newContent: String): List<String> {
         val endIndex = bounds.last + 1 // exclusive
@@ -391,7 +446,9 @@ object EntryParser {
      * SAF 软恢复判定（纯函数）：.pending 存在表示上次写入未确认、主文件可能脏 → 用 .bak 恢复。
      * - 无 .pending：正常，不恢复。
      * - 有 .pending + 有 .bak：从 .bak 恢复（上层 readAllWithStatus 返回 recovered=true 提示）。
-     * - 有 .pending + 无 .bak：无可恢复内容，仅清 .pending、不提示（与 SafMarkdownFile 实现一致；TD-018 移除了无消费方的提示标志）。
+     * - 有 .pending + 无 .bak：无可恢复内容，仅清 .pending、不提示（TD-018 移除了无消费方的提示标志）。
+     *
+     * 「有 .bak」是否可信（备份是否完整落盘）由 SafMarkdownFile 在回写前另行核对，不在本函数内。
      */
     fun decideRecovery(pendingExists: Boolean, bakExists: Boolean): RecoveryAction = when {
         !pendingExists -> RecoveryAction(useBackup = false, reason = "正常")
