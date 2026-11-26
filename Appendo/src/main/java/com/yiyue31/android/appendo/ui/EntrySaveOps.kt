@@ -66,7 +66,14 @@ internal fun tryAppend(
         return null
     }
     return try {
-        val existing = if (withDupNote) EntryParser.parse(md.readAll()).count { it.content == content } else 0
+        // 追加前数一遍已有同内容条目（供重复旁注）。读不到就按 0 计、不出旁注——紧接着的追加同样会因
+        // 读失败而中止，如实报「追加失败」；这里不把读失败的空串当成「文件里没有」去解释
+        val existing = if (withDupNote) {
+            val before = md.readAllWithStatus()
+            if (before.failed) 0 else EntryParser.parse(before.content).count { it.content == content }
+        } else {
+            0
+        }
         if (md.appendReturningTimestamp(content) != null) {
             showToast(context, if (withDupNote) chooseAppendToast(content, existing, baseToast) else baseToast)
             onSaved()

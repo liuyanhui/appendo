@@ -103,9 +103,10 @@ class ShareReceiverActivity : ComponentActivity() {
             val appended = markdownFile.append(resolved.text)
             if (!appended && safValid) safWriteFailed = true
             if (appended) {
-                // 重复内容计数（追加后读，减去刚写入的 1 条）
-                priorDuplicates = EntryParser.parse(markdownFile.readAll())
-                    .count { it.content == resolved.text } - 1
+                // 重复内容计数（追加后读，减去刚写入的 1 条）；读不到就不出重复旁注
+                val after = markdownFile.readAllWithStatus()
+                priorDuplicates = if (after.failed) 0 else
+                    EntryParser.parse(after.content).count { it.content == resolved.text } - 1
             }
             appended
         } catch (e: Exception) {

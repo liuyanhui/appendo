@@ -460,9 +460,12 @@ fun MainScreen(
                 val mdFile = getCurrentMarkdownFile()
                 synchronized(FileOperationLock) {
                     if (mdFile.exists()) {
-                        EntryParser.migrateLegacyIsolation(mdFile.readAll())?.let { migrated ->
-                            if (mdFile.writeAll(migrated)) {
-                                fileRepository.setFileLastModified(System.currentTimeMillis())
+                        val result = mdFile.readAllWithStatus()
+                        if (!result.failed) {
+                            EntryParser.migrateLegacyIsolation(result.content)?.let { migrated ->
+                                if (mdFile.writeAll(migrated)) {
+                                    fileRepository.setFileLastModified(System.currentTimeMillis())
+                                }
                             }
                         }
                     }
