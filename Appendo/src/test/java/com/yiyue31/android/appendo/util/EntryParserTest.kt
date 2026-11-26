@@ -277,9 +277,9 @@ class EntryParserTest {
     fun buildUpdatedLines_roundTrip_preservesSeparatorShapeLines() {
         // updateEntry 路径：新内容含分隔形态行 → 隔离写入 → 重新 parse 不丢行
         val lines = listOf("# Appendo", "", "---", "", "## 2026-08-31 09:00:00.000", "", "旧内容", "", "---")
-        val bounds = EntryParser.findEntryBounds(lines, "2026-08-31 09:00:00.000")!!
+        val span = EntryParser.findEntrySpan(lines.joinToString("\n"), EntryKey("2026-08-31 09:00:00.000", "旧内容"))!!
         val newContent = "新内容\n---\n# Appendo 备忘"
-        val updated = EntryParser.buildUpdatedLines(lines, bounds, newContent).joinToString("\n")
+        val updated = EntryParser.buildUpdatedLines(lines, span, newContent).joinToString("\n")
         assertTrue(updated.contains("${EntryParser.ISOLATION_MARKER}---"))
         val reparsed = EntryParser.parse(updated)
         assertEquals(1, reparsed.size)
@@ -359,7 +359,7 @@ class EntryParserTest {
         assertNull(EntryParser.migrateLegacyIsolation(content))
     }
 
-    // ---------- 边界算法（T-004）----------
+    // ---------- 边界算法（T-004；specs 110 起按 key 寻址，取代按时间戳命中首条）----------
 
     private val twoEntryLines = listOf(
         "# Appendo", "",
@@ -371,60 +371,33 @@ class EntryParserTest {
         "第二条", "",
         "---"
     )
+    private val twoEntryContent = twoEntryLines.joinToString("\n")
 
     @Test
-    fun findEntryBounds_findsFirstMatch() {
-        val bounds = EntryParser.findEntryBounds(twoEntryLines, "2026-07-20 09:30:00.000")
-        assertNotNull(bounds)
-        val tsIndex = twoEntryLines.indexOf("## 2026-07-20 09:30:00.000")
-        assertEquals(tsIndex, bounds!!.first)
-        // exclusive end (last+1) 应指向下一个时间戳行
-        val nextTsIndex = twoEntryLines.indexOf("## 2026-07-20 10:00:00.000")
-        assertEquals(nextTsIndex, bounds.last + 1)
+    fun findEntrySpan_firstEntry_endsBeforeNextTimestampLine() {
+        val span = EntryParser.findEntrySpan(twoEntryContent, EntryKey("2026-07-20 09:30:00.000", "第一条"))!!
+        assertEquals(twoEntryLines.indexOf("## 2026-07-20 09:30:00.000"), span.first)
+        // 闭区间末＝下一时间戳行前一行
+        assertEquals(twoEntryLines.indexOf("## 2026-07-20 10:00:00.000") - 1, span.last)
     }
 
     @Test
-    fun findEntryBounds_lastEntryEndsAtFileSize() {
-        val bounds = EntryParser.findEntryBounds(twoEntryLines, "2026-07-20 10:00:00.000")
-        assertNotNull(bounds)
-        val tsIndex = twoEntryLines.indexOf("## 2026-07-20 10:00:00.000")
-        assertEquals(tsIndex, bounds!!.first)
-        assertEquals(twoEntryLines.size, bounds.last + 1) // exclusive end = size
+    fun findEntrySpan_lastEntry_endsAtLastLine() {
+        val span = EntryParser.findEntrySpan(twoEntryContent, EntryKey("2026-07-20 10:00:00.000", "第二条"))!!
+        assertEquals(twoEntryLines.indexOf("## 2026-07-20 10:00:00.000"), span.first)
+        assertEquals(twoEntryLines.size - 1, span.last)
     }
 
     @Test
-    fun findEntryBounds_notFoundReturnsNull() {
-        assertNull(EntryParser.findEntryBounds(twoEntryLines, "1999-01-01 00:00:00.000"))
-    }
-
-    @Test
-    fun findEntryBounds_duplicateTimestamp_hitsFirst() { // TD-020②：重复时间戳命中第一条
-        val lines = listOf(
-            "# Appendo", "", "---", "",
-            "## 2026-08-31 09:00:00.000", "", "第一条", "", "---", "",
-            "## 2026-08-31 09:00:00.000", "", "第二条", "", "---"
-        )
-        val idxs = lines.indices.filter { lines[it] == "## 2026-08-31 09:00:00.000" }
-        assertEquals(2, idxs.size)
-        val bounds = EntryParser.findEntryBounds(lines, "2026-08-31 09:00:00.000")
-        assertNotNull(bounds)
-        assertEquals("命中第一条的时间戳行", idxs[0], bounds!!.first)
-        assertEquals("区间止于第二条的时间戳行", idxs[1], bounds.last + 1)
-    }
-
-    @Test
-    fun buildDeletedLines_removesTargetKeepsOthers() {
-        val bounds = EntryParser.findEntryBounds(twoEntryLines, "2026-07-20 09:30:00.000")!!
-        val joined = EntryParser.buildDeletedLines(twoEntryLines, bounds).joinToString("\n")
-        assertFalse(joined.contains("第一条"))
-        assertTrue(joined.contains("第二条"))
-        assertTrue(joined.contains("## 2026-07-20 10:00:00.000"))
+    fun findEntrySpan_keyMissReturnsNull() {
+        assertNull(EntryParser.findEntrySpan(twoEntryContent, EntryKey("1999-01-01 00:00:00.000", "不存在")))
+        assertNull("时间戳在而内容不同＝未命中，不降级", EntryParser.findEntrySpan(twoEntryContent, EntryKey("2026-07-20 09:30:00.000", "第二条")))
     }
 
     @Test
     fun buildUpdatedLines_replacesContentKeepsTimestamp() {
-        val bounds = EntryParser.findEntryBounds(twoEntryLines, "2026-07-20 09:30:00.000")!!
-        val joined = EntryParser.buildUpdatedLines(twoEntryLines, bounds, "新内容").joinToString("\n")
+        val span = EntryParser.findEntrySpan(twoEntryContent, EntryKey("2026-07-20 09:30:00.000", "第一条"))!!
+        val joined = EntryParser.buildUpdatedLines(twoEntryLines, span, "新内容").joinToString("\n")
         assertTrue(joined.contains("## 2026-07-20 09:30:00.000")) // 时间戳保留
         assertTrue(joined.contains("新内容"))
         assertFalse(joined.contains("第一条"))
@@ -437,8 +410,8 @@ class EntryParserTest {
             "# Appendo", "", "---", "",
             "## 2026-07-20 09:30:00.000", "", "x", "", "---"
         )
-        val bounds = EntryParser.findEntryBounds(lines, "2026-07-20 09:30:00.000")!!
-        val joined = EntryParser.buildUpdatedLines(lines, bounds, "## 2026-07-20 08:00:00").joinToString("\n")
+        val span = EntryParser.findEntrySpan(lines.joinToString("\n"), EntryKey("2026-07-20 09:30:00.000", "x"))!!
+        val joined = EntryParser.buildUpdatedLines(lines, span, "## 2026-07-20 08:00:00").joinToString("\n")
         assertTrue(joined.contains("${EntryParser.ISOLATION_MARKER}## 2026-07-20 08:00:00"))
     }
 

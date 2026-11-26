@@ -64,10 +64,11 @@ private const val SWIPE_THRESHOLD_DP = 120f
 /**
  * Reusable entry list screen component.
  *
- * NOTE: onEntrySwipeToDelete passes timestamp (not index) because:
- * - Timestamp is the unique identifier of each entry
+ * NOTE: onEntrySwipeToDelete passes the whole entry (not an index, not a bare timestamp) because:
  * - Index changes after insert/delete operations
- * - Using timestamp ensures accurate deletion regardless of list state
+ * - A timestamp alone does not identify an entry: archive restore + edit can leave two entries sharing
+ *   one timestamp (specs 110). The operation must land on the entry the user swiped, located by
+ *   EntryKey (timestamp|content)
  *
  * 多选模式（topic-move 设计 §7.2，T-05）：[selectionMode] = true 时点击卡片＝切换勾选
  * （[onToggleSelection]）、长按＝预览回调（[onPreview]，对话框本体 T-06 交付）、滑动删除禁用；
@@ -85,7 +86,8 @@ fun EntryListScreen(
     /** F1（16.D 修订注一①）：随列表滚动的头部槽（工作区标题行消费；主宿主不传＝零变化）。 */
     headerSlot: (@Composable () -> Unit)? = null,
     onEntryLongClick: (String) -> Unit = { },
-    onEntrySwipeToDelete: (String) -> Unit = { },
+    /** 右滑删除：传出被滑的那一条（宿主按 `entryKey` 寻址，specs 110）。 */
+    onEntrySwipeToDelete: (LinkEntry) -> Unit = { },
     onEntryClick: (LinkEntry) -> Unit = { },
     selectionMode: Boolean = false,
     selectedKeys: Set<EntryKey> = emptySet(),
@@ -136,7 +138,7 @@ fun EntryListScreen(
                         onEntryLongClick(entry.content)
                     },
                     onSwipeToDelete = {
-                        onEntrySwipeToDelete(entry.timestamp)
+                        onEntrySwipeToDelete(entry)
                     },
                     onClick = {
                         onEntryClick(entry)

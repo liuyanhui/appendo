@@ -32,7 +32,8 @@ interface MarkdownFileOperations {
 
     /**
      * Read all content from the file.
-     * @return Full file content as string, empty string if error
+     * @return Full file content as string, **empty string on error**——需要区分「空文件」与「读不到」的调用方
+     *         一律改用 [readAllWithStatus]（读不到 ≠ 没内容，TD-075）
      */
     fun readAll(): String
 
@@ -60,38 +61,22 @@ interface MarkdownFileOperations {
     val existsCheckDefinitive: Boolean
 
     /**
-     * Count the number of entries in the file.
-     * @return Number of timestamp-based entries found
-     */
-    fun count(): Int
-
-    /**
      * Initialize the file with header if it's empty or doesn't exist.
      * @return true if successful, false otherwise
      */
     fun initHeader(): Boolean
 
     /**
-     * Delete a specific entry by its timestamp.
-     *
-     * **过渡期遗留（架构评审批次一）**：按时间戳命中文件中靠前的那条——同一时间戳有多条时会删错
-     * （specs 110）。由 [deleteEntry]（按 [EntryKey]）取代；调用点切完后删除。
-     *
-     * @param timestamp The timestamp of the entry to delete (format: "YYYY-MM-DD HH:mm:ss")
-     * @return true if successful, false otherwise
-     */
-    fun deleteEntry(timestamp: String): Boolean
-
-    /**
-     * 删除 [key] 相等的条目（specs 110：单条删除按「时间戳＋内容」定位用户所操作的那条）。
-     * 委托 [deleteEntries]：**同 key 多条完全重复的条目全部删除**（102(b)）。
+     * 删除 [key] 相等的条目（specs 110：单条删除按「时间戳＋内容」定位用户所操作的那条——同一时间戳、
+     * 内容不同的多条互不干扰）。委托 [deleteEntries]：**同 key 多条完全重复的条目全部删除**（102(b)）。
      *
      * @return 删除成功为 true；**未命中为 false**（不降级为按时间戳命中）
      */
     fun deleteEntry(key: EntryKey): Boolean = deleteEntries(setOf(key))?.let { it > 0 } == true
 
     /**
-     * 批量删除指定条目（需求 84(e)：按 timestamp|content 寻址）。
+     * 批量删除指定条目（需求 84(e)：按 timestamp|content 寻址——时间戳单独不足以定位条目，归档恢复等
+     * 路径会产生同时间戳的条目）。
      *
      * - 持 [FileOperationLock]；共享扫描（EntryParser.scanEntriesWithSpans）→ 一次原子写
      *   （不逐条写，200 条仅 1 次全文件写）。
@@ -104,18 +89,6 @@ interface MarkdownFileOperations {
      *         下次读回滚到 .bak（既有软恢复）。
      */
     fun deleteEntries(keys: Set<EntryKey>): Int?
-
-    /**
-     * Update the content of an existing entry identified by its timestamp.
-     *
-     * **过渡期遗留（架构评审批次一）**：按时间戳命中文件中靠前的那条（specs 110）。
-     * 由 [updateEntry]（按 [EntryKey]）取代；调用点切完后删除。
-     *
-     * @param timestamp The timestamp identifying the entry (format: "YYYY-MM-DD HH:mm:ss")
-     * @param newContent The new content to replace the old content
-     * @return true if successful, false if entry not found or write failed
-     */
-    fun updateEntry(timestamp: String, newContent: String): Boolean
 
     /**
      * 把 [key] 相等的**首个**条目的内容替换为 [newContent]，时间戳不变（specs 110）。

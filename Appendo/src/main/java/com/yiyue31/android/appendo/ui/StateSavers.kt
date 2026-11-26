@@ -126,7 +126,21 @@ internal val LinkEntrySaver: Saver<LinkEntry?, ArrayList<String>> = Saver(
     }
 )
 
-/** 可空字符串 Saver：空串＝null 哨兵（适用非空语义字段——如 lastEditedTs 的时间戳串恒非空）。 */
+/**
+ * `EntryKey?` Saver（specs 110）：编辑草稿的归属条目、待删除条目都按 key（时间戳＋内容）寻址——同时间戳的
+ * 另一条不能顶替。null ↔ (timestamp, content) 双字段编码往返；损坏或缺字段 → null。
+ */
+internal val NullableEntryKeySaver: Saver<EntryKey?, ArrayList<String>> = Saver(
+    save = { key -> StateCodec.encode(listOf(key?.timestamp, key?.content)) },
+    restore = { raw ->
+        val f = StateCodec.decode(raw) ?: return@Saver null
+        val timestamp = f.getOrNull(0) ?: return@Saver null
+        val content = f.getOrNull(1) ?: return@Saver null
+        EntryKey(timestamp, content)
+    }
+)
+
+/** 可空字符串 Saver：空串＝null 哨兵（适用非空语义字段）。 */
 internal val NullableStringSaver: Saver<String?, String> = Saver(
     save = { it ?: "" },
     restore = { it.ifEmpty { null } }

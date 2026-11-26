@@ -53,7 +53,7 @@ class FileBasedMarkdownFileTest {
         val content = md.readAll()
         assertTrue("应含毫秒时间戳行", content.contains(Regex("## \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}")))
         assertTrue(content.contains("hello"))
-        assertEquals(1, md.count())
+        assertEquals(1, EntryParser.countEntries(md.readAll()))
     }
 
     @Test
@@ -82,7 +82,7 @@ class FileBasedMarkdownFileTest {
         md.initHeader()
         md.appendEntry("2026-07-20 09:00:00.000", "first")
         md.appendEntry("2026-07-20 10:00:00.000", "second")
-        assertTrue(md.deleteEntry("2026-07-20 09:00:00.000"))
+        assertTrue(md.deleteEntry(EntryKey("2026-07-20 09:00:00.000", "first")))
         val entries = EntryParser.parse(md.readAll())
         assertEquals(1, entries.size)
         assertEquals("second", entries[0].content)
@@ -92,14 +92,14 @@ class FileBasedMarkdownFileTest {
     fun deleteEntry_notFoundReturnsFalse() {
         md.initHeader()
         md.appendEntry("2026-07-20 09:00:00.000", "x")
-        assertFalse(md.deleteEntry("1999-01-01 00:00:00.000"))
+        assertFalse(md.deleteEntry(EntryKey("1999-01-01 00:00:00.000", "x")))
     }
 
     @Test
     fun updateEntry_replacesContentKeepsTimestamp() {
         md.initHeader()
         md.appendEntry("2026-07-20 09:00:00.000", "old")
-        assertTrue(md.updateEntry("2026-07-20 09:00:00.000", "new"))
+        assertTrue(md.updateEntry(EntryKey("2026-07-20 09:00:00.000", "old"), "new"))
         val entries = EntryParser.parse(md.readAll())
         assertEquals(1, entries.size)
         assertEquals("2026-07-20 09:00:00.000", entries[0].rawTimestamp)
@@ -203,14 +203,14 @@ class FileBasedMarkdownFileTest {
     }
 
     @Test
-    fun deleteEntry_duplicateTimestamp_removesFirst() { // TD-020②：首条命中语义
+    fun deleteEntry_sameTimestampDifferentContent_removesOnlyTheAddressedOne() { // specs 110：按 key 寻址
         md.initHeader()
         md.appendEntry("2026-08-31 09:00:00.000", "第一条")
         md.appendEntry("2026-08-31 09:00:00.000", "第二条")
-        assertTrue(md.deleteEntry("2026-08-31 09:00:00.000"))
+        assertTrue(md.deleteEntry(EntryKey("2026-08-31 09:00:00.000", "第二条")))
         val entries = EntryParser.parse(md.readAll())
         assertEquals(1, entries.size)
-        assertEquals("删除的是第一条（findEntryBounds 首条命中）", "第二条", entries[0].content)
+        assertEquals("删的是所点的那条（旧实现按时间戳命中首条，删成第一条）", "第一条", entries[0].content)
     }
 
     // ==================== appendReturningTimestamp（v1.3.x，specs 75 竞态消除） ====================

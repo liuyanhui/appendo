@@ -264,6 +264,9 @@ internal object Microcopy {
     fun dlgEntryDeleteBody(duplicates: Int): String =
         if (duplicates > 1) "有 $duplicates 条相同内容，将全部删除。此操作无法撤销。"
         else DLG_ENTRY_DELETE_BODY
+
+    /** 单条删除确认按钮（error 红）。 */
+    const val BTN_DELETE = "删除"
     const val TOAST_ENTRY_DELETED = "已删除"
     const val TOAST_ENTRY_DELETE_FAILED = "删除失败"
 

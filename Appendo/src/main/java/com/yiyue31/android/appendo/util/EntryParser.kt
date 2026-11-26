@@ -373,37 +373,6 @@ object EntryParser {
 
     // ==================== 边界算法 + 恢复判定（T-004）====================
 
-    // —— 过渡期遗留（架构评审批次一）：按时间戳寻址的两个函数，只供接口上尚未删除的时间戳版
-    //    deleteEntry/updateEntry 使用；调用点切到 key 版后随之一并删除（设计 §3.3）。新代码勿用。 ——
-
-    /**
-     * 定位匹配 [timestamp] 的条目在 [lines] 中的行范围（**按时间戳命中首条**——同时间戳多条时会命中错的
-     * 那条，specs 110 起由 [findEntrySpan] 取代）。返回 [IntRange]，exclusive end = last + 1。
-     */
-    fun findEntryBounds(lines: List<String>, timestamp: String): IntRange? {
-        var startIndex = -1
-        for (i in lines.indices) {
-            val line = lines[i]
-            if (isTimestampLine(line)) {
-                if (startIndex >= 0) {
-                    return startIndex until i // 下一时间戳行 = 当前条目结束
-                }
-                if (line.removePrefix(TIMESTAMP_LINE_PREFIX).trim() == timestamp) {
-                    startIndex = i
-                }
-            }
-        }
-        return if (startIndex >= 0) startIndex until lines.size else null
-    }
-
-    /** 删除 [bounds] 指定条目后的新行列表（过渡期遗留，见 [findEntryBounds]）。 */
-    fun buildDeletedLines(lines: List<String>, bounds: IntRange): List<String> {
-        val endIndex = bounds.last + 1 // exclusive
-        val deleteFrom =
-            if (bounds.first > 0 && lines[bounds.first - 1] == MarkdownFormatter.SEPARATOR_LINE) bounds.first - 1 else bounds.first
-        return lines.toMutableList().also { it.subList(deleteFrom, endIndex).clear() }
-    }
-
     /**
      * 定位 [key] 相等的**首个**条目在 [content] 中的行区间（specs 110，单条编辑用）。
      * 返回闭区间 [IntRange]（[first, last]），可直接交给 [buildUpdatedLines]；未命中返回 null。

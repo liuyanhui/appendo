@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 
 /**
  * 条目编辑对话框共享组件（己批次 WA-2 自 MainScreen 抽取，设计 §2.1 契约）：**无状态渲染**——
- * 草稿（editDraft＋lastEditedTs 归属标记）由宿主持有并镜像（§2.2 三件套纪律），本组件只渲染
+ * 草稿（editDraft＋按 key 的归属标记 lastEditedKey）由宿主持有并镜像（§2.2 三件套纪律），本组件只渲染
  * 传入值＋转发回调；MainScreen 与工作区两消费方（102(a)/106）。
  *
  * 渲染面（抽取时逐项钉死）：标题「编辑条目」；时间戳行（labelSmall/primary，派生自 [entry]）；

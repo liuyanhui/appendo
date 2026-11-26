@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import com.yiyue31.android.appendo.data.TopicNameValidation
+import com.yiyue31.android.appendo.util.EntryKey
 import com.yiyue31.android.appendo.util.EntryParser
 import com.yiyue31.android.appendo.util.MarkdownFileOperations
 
@@ -14,12 +15,16 @@ import com.yiyue31.android.appendo.util.MarkdownFileOperations
 
 /**
  * 编辑保存核心：空→toast 返 false；未变→返 true（不写不回调）；写成功→toast＋onSaved 返 true；
- * 写失败→toast 返 false（保持开框，修订⑤）。不清对话框状态（调用方负责）。
+ * 写失败（含按 key 未命中——条目已被改动，不降级为按时间戳命中，specs 110）→toast 返 false
+ * （保持开框，修订⑤）。不清对话框状态（调用方负责）。
+ *
+ * @param key 所编辑条目的 key（时间戳＋内容）
+ * @param original 该条目的原文（用于「未变」判定）
  */
 internal fun tryEditSave(
     context: Context,
     md: MarkdownFileOperations,
-    timestamp: String,
+    key: EntryKey,
     original: String,
     draft: String,
     onSaved: () -> Unit
@@ -30,7 +35,7 @@ internal fun tryEditSave(
     }
     if (draft == original) return true
     return try {
-        if (md.updateEntry(timestamp, draft)) {
+        if (md.updateEntry(key, draft)) {
             showToast(context, Microcopy.TOAST_SAVED)
             onSaved()
             true

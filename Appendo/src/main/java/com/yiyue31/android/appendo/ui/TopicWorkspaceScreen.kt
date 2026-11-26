@@ -107,8 +107,12 @@ fun TopicWorkspaceScreen(
     // —— 编辑/删除（WB-2，102(a)(b)(c)；草稿三件套宿主镜像 §2.2）＋N-4 saveable——
     var editEntry by rememberSaveable(stateSaver = LinkEntrySaver) { mutableStateOf<LinkEntry?>(null) }
     var editDraft by rememberSaveable { mutableStateOf("") }
-    var lastEditedTs by rememberSaveable(stateSaver = NullableStringSaver) { mutableStateOf<String?>(null) }
-    var deleteTargetTs by rememberSaveable(stateSaver = NullableStringSaver) { mutableStateOf<String?>(null) }
+
+    /** 编辑草稿归属条目，按 key（specs 110）：同时间戳的两条之间切换，草稿不串。 */
+    var lastEditedKey by rememberSaveable(stateSaver = NullableEntryKeySaver) { mutableStateOf<EntryKey?>(null) }
+
+    /** 待删除条目：右滑所点的那一条，按 key 寻址（specs 110——同时间戳的另一条不能顶替）。 */
+    var deleteTarget by rememberSaveable(stateSaver = NullableEntryKeySaver) { mutableStateOf<EntryKey?>(null) }
     var showBatchDelete by rememberSaveable { mutableStateOf(false) }
 
     // —— 新增/归档/溢出菜单（WB-3，102(d)(e)(g)）；瞬态 showOverflow 不保全（N-4 分类）——
@@ -151,12 +155,14 @@ fun TopicWorkspaceScreen(
             }
             // 重载后保留仍存在的选中项（§22.4：retainedSelection 复用——被删剔除、新插入未选）
             selectedKeys = retainedSelection(selectedKeys, loaded)
-            // N-4 陈旧校验（TD-051 §3.4）：恢复目标不存在→关框留草稿（editDraft 归属 lastEditedTs 保留）
-            if (editEntry != null && loaded.none { it.timestamp == editEntry?.timestamp }) {
+            // N-4 陈旧校验（TD-051 §3.4）：恢复目标不存在→关框留草稿（editDraft 归属 lastEditedKey 保留）。
+            // 按 key 校验（specs 110）：同时间戳的另一条还在，不算「仍存在」
+            val editingKey = editEntry?.entryKey
+            if (editingKey != null && loaded.none { it.entryKey == editingKey }) {
                 editEntry = null
             }
-            if (deleteTargetTs != null && loaded.none { it.timestamp == deleteTargetTs }) {
-                deleteTargetTs = null
+            if (deleteTarget != null && loaded.none { it.entryKey == deleteTarget }) {
+                deleteTarget = null
             }
             // N-4 executing 重推导（TD-051 §3.3）：选中集已过滤后判定真实结局
             if (moveFlow.restoredFromExecuting) {
@@ -176,7 +182,8 @@ fun TopicWorkspaceScreen(
     /** 编辑保存核心（/simplify 收敛共享 tryEditSave；不清对话框状态，调用方成功后清）。 */
     fun performEditSave(): Boolean {
         val entry = editEntry ?: return false
-        return tryEditSave(context, FileBasedMarkdownFile(context, topicFile), entry.timestamp, entry.content, editDraft) {
+        // 按 key 保存（specs 110）：作用于所点的那一条，同时间戳的另一条不受影响
+        return tryEditSave(context, FileBasedMarkdownFile(context, topicFile), entry.entryKey, entry.content, editDraft) {
             reloadKey++
         }
     }
@@ -454,14 +461,14 @@ fun TopicWorkspaceScreen(
                             selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
                         },
                         onPreview = { previewEntry = it },
-                        // WB-2：编辑入口（102(a)；草稿同条目保留/换条目重置 §2.2）
+                        // WB-2：编辑入口（102(a)；草稿同条目保留/换条目重置 §2.2）。归属按 key（specs 110）：草稿不串
                         onEntryClick = { entry ->
-                            if (lastEditedTs != entry.timestamp) editDraft = entry.content
-                            lastEditedTs = entry.timestamp
+                            if (lastEditedKey != entry.entryKey) editDraft = entry.content
+                            lastEditedKey = entry.entryKey
                             editEntry = entry
                         },
-                        // WB-2：右滑删除（102(b)/105——指示与动作一致）
-                        onEntrySwipeToDelete = { ts -> deleteTargetTs = ts },
+                        // WB-2：右滑删除（102(b)/105——指示与动作一致）：按 key，作用于被滑的那一条
+                        onEntrySwipeToDelete = { entry -> deleteTarget = entry.entryKey },
                         // WB-3：长按单条复制（102(e)；出口干净——parse 产物无 ZWSP）
                         onEntryLongClick = { content ->
                             performVibration(context, VIBRATION_DURATION_SHORT_MS)
@@ -602,13 +609,13 @@ fun TopicWorkspaceScreen(
             onDraftChange = { editDraft = it },
             onSave = {
                 if (performEditSave()) {
-                    editEntry = null; editDraft = ""; lastEditedTs = null
+                    editEntry = null; editDraft = ""; lastEditedKey = null
                 }
             },
             onRequestCalendar = {
                 val content = editDraft // 先捕获（code-review 一致性：防 core 后状态变化读空）
                 if (!performEditSave()) return@EntryEditDialog
-                editEntry = null; editDraft = ""; lastEditedTs = null
+                editEntry = null; editDraft = ""; lastEditedKey = null
                 if (!CalendarLauncher.launch(context, CalendarEntryMapper.map(content))) {
                     showToast(context, Microcopy.TOAST_NO_CALENDAR)
                 }
@@ -617,21 +624,23 @@ fun TopicWorkspaceScreen(
         )
     }
 
-    // —— 单条删除确认（WB-2：error 红＋振动；同 key 全删）——
-    deleteTargetTs?.let { ts ->
+    // —— 单条删除确认（WB-2：error 红＋振动；按 key，同 key 全删——specs 110）——
+    deleteTarget?.let { targetKey ->
         AlertDialog(
-            onDismissRequest = { deleteTargetTs = null },
+            onDismissRequest = { deleteTarget = null },
             title = { Text(Microcopy.DLG_ENTRY_DELETE_TITLE, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error) },
-            text = { Text(Microcopy.DLG_ENTRY_DELETE_BODY) },
+            text = {
+                // 完全相同的重复条目按 key 全删：多于一条时如实写明
+                Text(Microcopy.dlgEntryDeleteBody(entries.orEmpty().count { it.entryKey == targetKey }))
+            },
             confirmButton = {
                 TextButton(onClick = {
                     performVibration(context, VIBRATION_DURATION_SHORT_MS)
-                    val target = entries?.firstOrNull { it.timestamp == ts }
-                    deleteTargetTs = null
-                    if (target != null) deleteKeys(setOf(target.entryKey))
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                    deleteTarget = null
+                    deleteKeys(setOf(targetKey))
+                }) { Text(Microcopy.BTN_DELETE, color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { deleteTargetTs = null }) { Text("取消") } }
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text(Microcopy.BTN_CANCEL) } }
         )
     }
 

@@ -149,8 +149,8 @@ fun MainScreen(
     var showDetailDialog by rememberSaveable { mutableStateOf(false) } // N-4：编辑框过重建
     var selectedEntry by rememberSaveable(stateSaver = LinkEntrySaver) { mutableStateOf<LinkEntry?>(null) } // N-4
     var editContent by rememberSaveable { mutableStateOf("") } // N-4：编辑草稿过重建
-    /** 编辑草稿归属条目（关窗不丢字：同条目重开沿用草稿、换条目重置为原文；保存成功两者皆清） */
-    var lastEditedTs by rememberSaveable(stateSaver = NullableStringSaver) { mutableStateOf<String?>(null) } // N-4：草稿归属标记过重建
+    /** 编辑草稿归属条目（关窗不丢字：同条目重开沿用草稿、换条目重置为原文；保存成功两者皆清）。按 key 归属（specs 110） */
+    var lastEditedKey by rememberSaveable(stateSaver = NullableEntryKeySaver) { mutableStateOf<EntryKey?>(null) } // N-4：草稿归属标记过重建
 
     // 「移入主题」多选态（topic-move 设计 §7.2）：选中集按 EntryKey 维护（§7.3，与复合 key 解耦）
     var selectionMode by rememberSaveable { mutableStateOf(false) } // N-4：多选态过重建
@@ -172,7 +172,9 @@ fun MainScreen(
     // N-4：删除确认态提升至顶层＋saveable（原嵌套列表分支 remember——重建丢失；提升后
     // refreshEntryCount 可做陈旧校验；读失败分支不参与组合＝自然不恢复＝正确行为）
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
-    var entryToDeleteTimestamp by rememberSaveable { mutableStateOf("") }
+
+    /** 待删除条目：右滑所点的那一条，按 key 寻址（specs 110——同时间戳的另一条不能顶替）。 */
+    var entryToDelete by rememberSaveable(stateSaver = NullableEntryKeySaver) { mutableStateOf<EntryKey?>(null) }
     // 多选态长按预览（§7.4）：持有预览条目，对话框本体＝TopicMoveDialogs.EntryPreviewDialog
     var previewEntry by rememberSaveable(stateSaver = LinkEntrySaver) { mutableStateOf<LinkEntry?>(null) } // N-4
 
@@ -242,12 +244,15 @@ fun MainScreen(
                 entryCount = newEntries.size
                 // §7.3：刷新后保留仍存在的选中项——被删剔除、新插入默认未选（勾选按 key 查 Set，不错位）
                 selectedKeys = retainedSelection(selectedKeys, newEntries)
-                // N-4 陈旧校验（TD-051 §3.4）：恢复目标不存在→关框留草稿（editContent 归属 lastEditedTs 保留）
-                if (selectedEntry != null && newEntries.none { it.timestamp == selectedEntry?.timestamp }) {
+                // N-4 陈旧校验（TD-051 §3.4）：恢复目标不存在→关框留草稿（editContent 归属 lastEditedKey 保留）。
+                // 按 key 校验（specs 110）：同时间戳的另一条还在，不算「仍存在」
+                val editingKey = selectedEntry?.entryKey
+                if (editingKey != null && newEntries.none { it.entryKey == editingKey }) {
                     selectedEntry = null
                 }
-                if (entryToDeleteTimestamp.isNotEmpty() && newEntries.none { it.timestamp == entryToDeleteTimestamp }) {
-                    entryToDeleteTimestamp = ""
+                val deletingKey = entryToDelete
+                if (deletingKey != null && newEntries.none { it.entryKey == deletingKey }) {
+                    entryToDelete = null
                     showDeleteDialog = false
                 }
                 // N-4 executing 重推导（TD-051 §3.3）：事务被重建打断后按选中集存空判定真实结局
@@ -269,6 +274,27 @@ fun MainScreen(
                 entryCount = 0
                 entries = emptyList()
             }
+        }
+    }
+
+    /**
+     * 单条删除（按 key，specs 110）：同 key 的完全重复条目一并删除；未命中（条目已被改动）按失败提示，
+     * 不降级为按时间戳删掉另一条。主线程同步执行（TD-008：一次性用户操作，维持现状）。
+     */
+    fun deleteEntry(key: EntryKey) {
+        try {
+            if (getCurrentMarkdownFile().deleteEntry(key)) {
+                fileRepository.setFileLastModified(System.currentTimeMillis())
+                refreshEntryCount()
+                showToast(context, Microcopy.TOAST_ENTRY_DELETED)
+            } else {
+                showToast(context, Microcopy.TOAST_ENTRY_DELETE_FAILED)
+            }
+        } catch (e: Exception) {
+            if (BuildConfig.DEBUG) {
+                android.util.Log.e("MainScreen", "Failed to delete entry", e)
+            }
+            showToast(context, Microcopy.TOAST_ENTRY_DELETE_FAILED)
         }
     }
 
@@ -735,87 +761,64 @@ fun MainScreen(
                         clipboard.setPrimaryClip(ClipData.newPlainText("entry", content))
                         showToast(context, Microcopy.TOAST_COPIED)
                     },
-                    onEntrySwipeToDelete = { timestamp ->
-                        entryToDeleteTimestamp = timestamp
+                    onEntrySwipeToDelete = { entry ->
+                        entryToDelete = entry.entryKey
                         showDeleteDialog = true
                     },
                     onEntryClick = { entry ->
-                        // 关窗不丢字（2026-11-11）：同一条目重开沿用未保存草稿（仅换条目时重置为原文）
-                        if (lastEditedTs != entry.timestamp) {
+                        // 关窗不丢字（2026-11-11）：同一条目重开沿用未保存草稿（仅换条目时重置为原文）。
+                        // 归属按 key（specs 110）：同时间戳的两条之间切换，草稿不串
+                        if (lastEditedKey != entry.entryKey) {
                             editContent = entry.content
                         }
-                        lastEditedTs = entry.timestamp
+                        lastEditedKey = entry.entryKey
                         selectedEntry = entry
                         showDetailDialog = true
                     }
                 )
 
-                // Delete entry confirmation dialog
-                if (showDeleteDialog && entryToDeleteTimestamp.isNotEmpty()) {
-                    AlertDialog(
-                        onDismissRequest = {
-                            showDeleteDialog = false
-                            entryToDeleteTimestamp = ""
-                        },
-                        title = {
-                            Text(
-                                "删除条目",
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        },
-                        text = {
-                            Text("确定要删除这条内容吗？\n\n此操作无法撤销。")
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    showDeleteDialog = false
-                                    try {
-                                        val mdFile = getCurrentMarkdownFile()
-
-                                        if (BuildConfig.DEBUG) {
-                                            android.util.Log.d("MainScreen", "Attempting to delete entry with timestamp: $entryToDeleteTimestamp")
-                                            android.util.Log.d("MainScreen", "Current entry count: ${mdFile.count()}")
-                                        }
-
-                                        // Delete entry by timestamp
-                                        if (mdFile.deleteEntry(entryToDeleteTimestamp)) {
-                                            if (BuildConfig.DEBUG) {
-                                                android.util.Log.d("MainScreen", "Delete successful, new count: ${mdFile.count()}")
-                                            }
-                                            fileRepository.setFileLastModified(System.currentTimeMillis())
-                                            refreshEntryCount()
-                                            showToast(context, "已删除")
-                                        } else {
-                                            if (BuildConfig.DEBUG) {
-                                                android.util.Log.e("MainScreen", "Delete returned false")
-                                            }
-                                            showToast(context, "删除失败")
-                                        }
-                                    } catch (e: Exception) {
-                                        if (BuildConfig.DEBUG) {
-                                            android.util.Log.e("MainScreen", "Failed to delete entry", e)
-                                        }
-                                        showToast(context, "删除失败")
+                // Delete entry confirmation dialog（按 key 寻址，specs 110）
+                if (showDeleteDialog) {
+                    entryToDelete?.let { targetKey ->
+                        AlertDialog(
+                            onDismissRequest = {
+                                showDeleteDialog = false
+                                entryToDelete = null
+                            },
+                            title = {
+                                Text(
+                                    Microcopy.DLG_ENTRY_DELETE_TITLE,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            text = {
+                                // 完全相同的重复条目按 key 全删：多于一条时如实写明
+                                Text(Microcopy.dlgEntryDeleteBody(entries.count { it.entryKey == targetKey }))
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    onClick = {
+                                        showDeleteDialog = false
+                                        entryToDelete = null
+                                        deleteEntry(targetKey)
                                     }
-                                    entryToDeleteTimestamp = ""
+                                ) {
+                                    Text(Microcopy.BTN_DELETE, color = MaterialTheme.colorScheme.error)
                                 }
-                            ) {
-                                Text("删除", color = MaterialTheme.colorScheme.error)
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                onClick = {
-                                    showDeleteDialog = false
-                                    entryToDeleteTimestamp = ""
+                            },
+                            dismissButton = {
+                                TextButton(
+                                    onClick = {
+                                        showDeleteDialog = false
+                                        entryToDelete = null
+                                    }
+                                ) {
+                                    Text(Microcopy.BTN_CANCEL)
                                 }
-                            ) {
-                                Text("取消")
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -965,8 +968,9 @@ fun MainScreen(
          */
         fun performEditSaveCore(): Boolean {
             val entry = selectedEntry ?: return false
-            // /simplify 收敛：核心逻辑共享 tryEditSave；core 不清对话框状态（调用方成功后统一清）
-            return tryEditSave(context, getCurrentMarkdownFile(), entry.timestamp, entry.content, editContent) {
+            // /simplify 收敛：核心逻辑共享 tryEditSave；core 不清对话框状态（调用方成功后统一清）。
+            // 按 key 保存（specs 110）：作用于所点的那一条，同时间戳的另一条不受影响
+            return tryEditSave(context, getCurrentMarkdownFile(), entry.entryKey, entry.content, editContent) {
                 fileRepository.setFileLastModified(System.currentTimeMillis())
                 refreshEntryCount()
             }
@@ -976,7 +980,7 @@ fun MainScreen(
             showDetailDialog = false
             selectedEntry = null
             editContent = ""
-            lastEditedTs = null
+            lastEditedKey = null
         }
 
         EntryEditDialog(

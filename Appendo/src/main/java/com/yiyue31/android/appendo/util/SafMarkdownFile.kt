@@ -65,10 +65,6 @@ class SafMarkdownFile internal constructor(
 
     override fun exists(): Boolean = synchronized(FileOperationLock) { io.exists() }
 
-    override fun count(): Int = synchronized(FileOperationLock) {
-        EntryParser.countEntries(readAll())
-    }
-
     /** 读主文档并区分失败：Pair(内容, 是否读失败)。调用方持锁。 */
     private fun readMainForStatus(): Pair<String, Boolean> {
         val content = io.read() ?: return "" to true // 读不到 ≠ 空文档（TD-012）
@@ -190,22 +186,6 @@ class SafMarkdownFile internal constructor(
             }
         }
 
-    /** —— 过渡期遗留：按时间戳寻址，调用点切到 key 版后删除（设计 §3.3）。—— */
-    override fun deleteEntry(timestamp: String): Boolean = synchronized(FileOperationLock) {
-        try {
-            val (current, readFailed) = readMainForWrite()
-            if (readFailed) return@synchronized false // 读失败中止（TD-012）
-            val lines = current.lines()
-            val bounds = EntryParser.findEntryBounds(lines, timestamp)
-                ?: return@synchronized false
-            val newLines = EntryParser.buildDeletedLines(lines, bounds)
-            safAtomicWrite(newLines.joinToString("\n"), current)
-        } catch (e: Exception) {
-            Log.e(TAG, "deleteEntry failed", e)
-            false
-        }
-    }
-
     /**
      * 批量删除（T-02）：持锁 → 写前读 → buildContentWithoutEntries → 一次 safAtomicWrite。
      * 读失败中止不写返回 null；写失败返回 null，标记残留走软恢复。null ⟺ 操作未发生。
@@ -220,22 +200,6 @@ class SafMarkdownFile internal constructor(
         } catch (e: Exception) {
             Log.e(TAG, "deleteEntries failed", e)
             null
-        }
-    }
-
-    /** —— 过渡期遗留：按时间戳寻址，调用点切到 key 版后删除（设计 §3.3）。—— */
-    override fun updateEntry(timestamp: String, newContent: String): Boolean = synchronized(FileOperationLock) {
-        try {
-            val (current, readFailed) = readMainForWrite()
-            if (readFailed) return@synchronized false // 读失败中止（TD-012）
-            val lines = current.lines()
-            val bounds = EntryParser.findEntryBounds(lines, timestamp)
-                ?: return@synchronized false
-            val newLines = EntryParser.buildUpdatedLines(lines, bounds, newContent)
-            safAtomicWrite(newLines.joinToString("\n"), current)
-        } catch (e: Exception) {
-            Log.e(TAG, "updateEntry failed", e)
-            false
         }
     }
 

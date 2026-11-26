@@ -99,12 +99,6 @@ class FileBasedMarkdownFile(
         file.exists()
     }
 
-    override fun count(): Int = synchronized(FileOperationLock) {
-        // 用 EntryParser 宽松正则（v1.1）：同时数秒级与毫秒级条目，否则新毫秒条目数不到（P1-5）
-        val content = readAll()
-        EntryParser.getTimestampRegex().findAll(content).count()
-    }
-
     override fun initHeader(): Boolean = synchronized(FileOperationLock) {
         try {
             if (!file.exists()) {
@@ -125,19 +119,6 @@ class FileBasedMarkdownFile(
         }
     }
 
-    override fun deleteEntry(timestamp: String): Boolean = synchronized(FileOperationLock) {
-        try {
-            val lines = readAll().lines()
-            val bounds = EntryParser.findEntryBounds(lines, timestamp)
-                ?: return@synchronized false
-            val newLines = EntryParser.buildDeletedLines(lines, bounds)
-            atomicWrite(newLines.joinToString("\n").toByteArray(Charsets.UTF_8))
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to delete entry", e)
-            false
-        }
-    }
-
     /**
      * 批量删除（T-02）：持锁 → readForStatus 读 → buildContentWithoutEntries → 一次 atomicWrite。
      * 读失败用 [readForStatus] 区分（不得走吞异常返回 "" 的 [readAll]——读失败 ≠ 空文件，TD-012），
@@ -153,19 +134,6 @@ class FileBasedMarkdownFile(
         } catch (e: Exception) {
             Log.e(TAG, "Failed to deleteEntries", e)
             null
-        }
-    }
-
-    override fun updateEntry(timestamp: String, newContent: String): Boolean = synchronized(FileOperationLock) {
-        try {
-            val lines = readAll().lines()
-            val bounds = EntryParser.findEntryBounds(lines, timestamp)
-                ?: return@synchronized false
-            val newLines = EntryParser.buildUpdatedLines(lines, bounds, newContent)
-            atomicWrite(newLines.joinToString("\n").toByteArray(Charsets.UTF_8))
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to update entry", e)
-            false
         }
     }
 
