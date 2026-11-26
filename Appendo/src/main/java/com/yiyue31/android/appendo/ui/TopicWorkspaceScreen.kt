@@ -3,12 +3,10 @@ package com.yiyue31.android.appendo.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -49,12 +47,12 @@ import com.yiyue31.android.appendo.data.FileRepository
 import com.yiyue31.android.appendo.data.TopicCreateResult
 import com.yiyue31.android.appendo.data.TopicDocument
 import com.yiyue31.android.appendo.data.TopicRepository
+import com.yiyue31.android.appendo.data.openCurrentDocument
 import com.yiyue31.android.appendo.util.EntryKey
 import com.yiyue31.android.appendo.util.CalendarEntryMapper
 import com.yiyue31.android.appendo.util.CalendarLauncher
 import com.yiyue31.android.appendo.util.EntryParser
 import com.yiyue31.android.appendo.util.FileBasedMarkdownFile
-import com.yiyue31.android.appendo.util.MarkdownFileFactory
 import com.yiyue31.android.appendo.util.MarkdownFileOperations
 import com.yiyue31.android.appendo.util.MoveResult
 import com.yiyue31.android.appendo.util.TopicMoveTransaction
@@ -127,11 +125,6 @@ fun TopicWorkspaceScreen(
     val moveFlow = rememberSaveable(saver = MoveFlowHolderSaver) { MoveFlowHolder() }
     var topics by remember { mutableStateOf<List<TopicDocument>>(emptyList()) }
     var sameNameExisting by remember { mutableStateOf<TopicDocument?>(null) }
-
-    // 主文件三态快照（移出目标构造；读一次即快照——切换存储为低频路径，流程内一致性优先）
-    val useSAF = remember { fileRepository.isUsingSAF() }
-    val fileUri = remember { fileRepository.getFileUri() }
-    val defaultFile = remember { fileRepository.getDefaultFile() }
 
     LaunchedEffect(filePath, reloadKey) {
         entries = null
@@ -259,7 +252,8 @@ fun TopicWorkspaceScreen(
         val verb = moveFlow.verb ?: return
         val source: MarkdownFileOperations = FileBasedMarkdownFile(context, topicFile)
         val target: MarkdownFileOperations = if (verb == MoveVerb.MOVE_OUT) {
-            MarkdownFileFactory.create(context, useSAF, fileUri, defaultFile)
+            // 目标＝主文件：按持久化配置现取句柄，不在界面里缓存存储模式（specs 108 技术前提、TD-072）
+            openCurrentDocument(context, fileRepository)
         } else {
             val targetTopic = moveFlow.transferTarget ?: return
             FileBasedMarkdownFile(context, targetTopic.file)
@@ -270,7 +264,8 @@ fun TopicWorkspaceScreen(
             moveFlow.markExecuting(false)
             val targetName =
                 if (verb == MoveVerb.MOVE_OUT) "主列表" else moveFlow.transferTarget?.displayName.orEmpty()
-            val outcome = MoveOutcomeMapping.map(result, verb, useSAF, topicName, targetName)
+            // 失败文案按执行时（确认那一刻）的存储模式
+            val outcome = MoveOutcomeMapping.map(result, verb, fileRepository.isUsingSAF(), topicName, targetName)
             when (result) {
                 is MoveResult.Success -> {
                     // 移出方向：主列表刷新信号（A12——不直接调用 MainScreen 方法）；

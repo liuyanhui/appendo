@@ -429,6 +429,12 @@ internal object Microcopy {
     const val BTN_OPEN_EXISTING_FILE = "打开已有文件"
     const val BTN_CREATE_NEW_FILE = "新建文件"
 
+    /** SAF 软恢复发生时的透明提示（specs 46；默认模式不发生）。 */
+    const val TOAST_RECOVERED_FROM_BACKUP = "检测到上次异常退出，已从备份恢复，请检查近期改动"
+
+    /** 菜单项：经外部查看器打开当前数据文件（低频路径，见根 CLAUDE.md「用户使用习惯」）。 */
+    const val MENU_OPEN_FILE = "打开文件"
+
     /** 首启存储引导首句（specs 111：只对主列表数据作承诺）。 */
     const val SETUP_GUIDE_LEAD =
         "建议将数据文件保存在外部存储位置，这样重装应用后主列表的数据不会丢失。移入主题的条目和归档保存在应用内，卸载会清除。"

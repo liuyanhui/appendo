@@ -5,22 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,13 +19,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AddCircle
@@ -47,8 +30,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -56,13 +37,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -74,41 +55,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.yiyue31.android.appendo.BuildConfig
 import com.yiyue31.android.appendo.data.FileRepository
+import com.yiyue31.android.appendo.data.StorageConfig
 import com.yiyue31.android.appendo.data.TopicCreateResult
 import com.yiyue31.android.appendo.data.TopicDocument
 import com.yiyue31.android.appendo.data.TopicRepository
-import androidx.core.content.ContextCompat
-import com.yiyue31.android.appendo.ui.EntryListScreen
-import com.yiyue31.android.appendo.ui.showToast
+import com.yiyue31.android.appendo.data.openCurrentDocument
+import com.yiyue31.android.appendo.data.storageConfig
 import com.yiyue31.android.appendo.ui.theme.AppendoDarkScheme
 import com.yiyue31.android.appendo.ui.theme.AppendoLightScheme
 import com.yiyue31.android.appendo.ui.theme.ThemeMode
 import com.yiyue31.android.appendo.util.CalendarEntryMapper
 import com.yiyue31.android.appendo.util.CalendarLauncher
-import com.yiyue31.android.appendo.util.DuplicateHintThrottle
 import com.yiyue31.android.appendo.util.EntryKey
 import com.yiyue31.android.appendo.util.EntryParser
 import com.yiyue31.android.appendo.util.FileBasedMarkdownFile
-import com.yiyue31.android.appendo.util.MarkdownFileFactory
-import com.yiyue31.android.appendo.util.MarkdownFormatter
+import com.yiyue31.android.appendo.util.FileOperationLock
 import com.yiyue31.android.appendo.util.MarkdownFileOperations
-import com.yiyue31.android.appendo.util.RefreshGuard
-import com.yiyue31.android.appendo.util.SafMarkdownFile
 import com.yiyue31.android.appendo.util.MoveResult
+import com.yiyue31.android.appendo.util.RefreshGuard
 import com.yiyue31.android.appendo.util.TopicMoveTransaction
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 // Constants for magic numbers
 // 振动时长常量与 performVibration 已随 SwipeCard 骨架共享下沉（T-13，A-4/E-3），本文件直接引用
@@ -131,9 +111,9 @@ fun MainScreen(
     val coroutineScope = rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    var useSAF by remember { mutableStateOf(fileRepository.isUsingSAF()) }
-    var fileUri by remember { mutableStateOf(fileRepository.getFileUri()) }
-    var defaultFile by remember { mutableStateOf(fileRepository.getDefaultFile()) }
+    // 存储模式与文件 URI 不缓存在界面里：持久化配置是唯一真相，每次操作数据文件时重读
+    // （见 getCurrentMarkdownFile）。此前缓存在三个 remember 里，分享接收路径回退默认后界面仍拿着旧 URI，
+    // 读失败后弹出误导性的失效对话框（specs 108 技术前提、TD-072）。
     var entryCount by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf(emptyList<LinkEntry>()) }
     var showArchiveDialog by rememberSaveable { mutableStateOf(false) } // N-4：用户工作流对话框过重建
@@ -144,8 +124,20 @@ fun MainScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showSetupGuideDialog by remember { mutableStateOf(false) }
-    // SAF 授权失效（TD-021）：读失败且 SAF 模式时弹此对话框，不再静默空列表
-    var showSafInvalidDialog by remember { mutableStateOf(false) }
+    var showStorageChooser by rememberSaveable { mutableStateOf(false) } // 菜单「自定义目录」二选一：打开已有文件／新建文件
+
+    /**
+     * 数据文件失效态（specs 108、TD-060）：读不到数据文件——自定义目录的访问授权失效或文件被移走、删除，
+     * 或默认模式下建不出／读不了文件。此态下内容区显示一句说明与出口，不显示列表，也不显示
+     * 「已收集 0 条」「暂无收集内容」这类假空态。过重建保全。
+     */
+    var accessFailed by rememberSaveable { mutableStateOf(false) }
+
+    /**
+     * 「数据文件访问已失效」引导对话框（TD-021）：自定义目录首次被判定读不到时弹出；过重建保全开态，
+     * 冷启动后重新判定、失效即重弹（specs 108(c)(iv)）。
+     */
+    var showSafInvalidDialog by rememberSaveable { mutableStateOf(false) }
     var showDetailDialog by rememberSaveable { mutableStateOf(false) } // N-4：编辑框过重建
     var selectedEntry by rememberSaveable(stateSaver = LinkEntrySaver) { mutableStateOf<LinkEntry?>(null) } // N-4
     var editContent by rememberSaveable { mutableStateOf("") } // N-4：编辑草稿过重建
@@ -199,47 +191,63 @@ fun MainScreen(
 
     val entryListState = rememberLazyListState()
 
-    // Helper function to get current MarkdownFileOperations instance
-    fun getCurrentMarkdownFile(): MarkdownFileOperations {
-        return MarkdownFileFactory.create(context, useSAF, fileUri, defaultFile)
-    }
+    /** 当前数据文件的句柄：每次按持久化配置现取，不缓存。 */
+    fun getCurrentMarkdownFile(): MarkdownFileOperations = openCurrentDocument(context, fileRepository)
 
-    // Helper function to refresh entry count and entries from a single file read
-    fun refreshEntryCount() {
+    /**
+     * 列表刷新的唯一读入口。顺序固定（设计 §3.8）：重读配置 → 建句柄 → 文件不存在则建文件 → 读 → 过判定。
+     *
+     * 判定见 [evaluateStorageAccess]：读成功即解除失效态；自定义目录读不到＝首次发现才弹框；默认模式读不到
+     * 只显示失效面板。此前的启动路径是「自定义目录文件不可访问就清配置、回退默认文件」，无任何提示，
+     * 换机后必现（TD-060）。
+     *
+     * @param fileSwitched 刚切换了数据文件（选文件／回退默认）：界面上的列表属于上一个文件，这次读到的
+     *   空白内容如实呈现，不走刷新守卫的「空白跳过」——那条规则是为同一个文件的疑似异常读取设的
+     */
+    fun refreshEntryCount(fileSwitched: Boolean = false) {
         coroutineScope.launch {
             try {
-                // 文件 I/O + 解析下放 Dispatchers.IO（中-7：避免主线程 ANR，尤其 2s 轮询路径）
-                // Triple(条目列表或 null[跳过], recovered, SAF 读失败[TD-021])
-                val (newEntries, recovered, safReadFailed) = withContext(Dispatchers.IO) {
-                    val mdFile = getCurrentMarkdownFile()
+                // 文件 I/O＋解析下放 Dispatchers.IO（2 秒轮询路径也走这里）
+                val (access, newEntries, recovered) = withContext(Dispatchers.IO) {
+                    val config = fileRepository.storageConfig()
+                    val mdFile = openCurrentDocument(context, config)
                     if (!mdFile.exists()) {
+                        // 默认模式：建文件（建不出即读失败，TD-076）；自定义目录：读不到时它不写
                         mdFile.initHeader()
                     }
                     val result = mdFile.readAllWithStatus()
-                    val parsed = parseMarkdownEntries(result.content)
-                    // 刷新守卫（TD-012/016，决策收敛于 RefreshGuard 纯函数）：
-                    // 读失败/空白内容 → 跳过刷新与对账（防误杀提醒）；header-only 合法空 → 放行（防删至 0 条 UI 滞留）
-                    if (RefreshGuard.shouldSkipRefresh(result.failed, result.content, parsed.size, entries.size)) {
-                        Triple<List<LinkEntry>?, Boolean, Boolean>(null, false, result.failed && useSAF)
+                    val verdict = evaluateStorageAccess(config.useSaf, result.failed, accessFailed)
+                    if (verdict !is StorageAccess.Readable) {
+                        Triple(verdict, null, false)
                     } else {
-                        Triple(parsed, result.recovered, false)
+                        val parsed = parseMarkdownEntries(result.content)
+                        // 刷新守卫（TD-012/016，决策收敛于 RefreshGuard 纯函数）：内容空白且解析为空而上轮非空 →
+                        // 跳过刷新与对账（疑似异常读取）；header-only 合法空 → 放行（防删至 0 条 UI 滞留）
+                        val skipped = !fileSwitched &&
+                            RefreshGuard.shouldSkipRefresh(false, result.content, parsed.size, entries.size)
+                        Triple(verdict, if (skipped) null else parsed, result.recovered)
                     }
                 }
-                if (newEntries == null) {
-                    // TD-021：SAF 授权丢失（覆盖安装等）→ 弹窗引导，不再静默空列表
-                    if (safReadFailed) {
-                        // §7.2：SAF 失效模态引导优先——自动退出多选并清空选中集（源不可读时选择上下文已无意义）
-                        // T-06：移入流程对话框若在途一并关闭（同因：源不可读，移入事务失去前提）
+                when (access) {
+                    is StorageAccess.Readable -> {
+                        accessFailed = false
+                        showSafInvalidDialog = false // 访问已恢复：在显示的失效对话框一并关闭
+                    }
+                    else -> {
+                        accessFailed = true
+                        // 源不可读：选中集与移入确认框的条数都不可信（§7.2），一并收掉
                         closeMoveFlow()
                         exitSelectionMode()
-                        showSafInvalidDialog = true
+                        if (access is StorageAccess.SafUnreadable && access.showDialog) {
+                            showSafInvalidDialog = true
+                        }
                     }
-                    return@launch
                 }
+                // SAF 软恢复发生时透明提示（specs 46）；默认模式 recovered 恒 false
                 if (recovered) {
-                    // SAF 软恢复发生时透明提示（specs 46）；默认模式 recovered 恒 false
-                    showToast(context, "检测到上次异常退出，已从备份恢复，请检查近期改动")
+                    showToast(context, Microcopy.TOAST_RECOVERED_FROM_BACKUP)
                 }
+                if (newEntries == null) return@launch
                 entries = newEntries
                 entryCount = newEntries.size
                 // §7.3：刷新后保留仍存在的选中项——被删剔除、新插入默认未选（勾选按 key 查 Set，不错位）
@@ -267,12 +275,14 @@ fun MainScreen(
                         MoveRestoreDecision.Action.NONE -> Unit
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e // 离开主界面时的正常取消，不是读失败
             } catch (e: Exception) {
                 if (BuildConfig.DEBUG) {
                     android.util.Log.e("MainScreen", "Failed to refresh entries", e)
                 }
-                entryCount = 0
-                entries = emptyList()
+                // 异常同样按「读不到」处置：不清成空列表（此前会清空，界面呈假空态，TD-075）
+                accessFailed = true
             }
         }
     }
@@ -317,6 +327,7 @@ fun MainScreen(
             return
         }
         val source = getCurrentMarkdownFile()
+        val sourceIsSaf = fileRepository.isUsingSAF() // 失败文案按源当时的存储模式
         val targetMd = FileBasedMarkdownFile(context, target.file)
         moveFlow.markExecuting(true)
         coroutineScope.launch {
@@ -337,7 +348,7 @@ fun MainScreen(
             val outcome = MoveOutcomeMapping.map(
                 result = result,
                 verb = MoveVerb.MOVE_IN,
-                useSAF = useSAF,
+                useSAF = sourceIsSaf,
                 sourceName = "主列表",
                 targetName = target.displayName,
                 guideSuffix = if (firstMoveGuide) Microcopy.firstMoveGuideSuffix else null
@@ -360,31 +371,19 @@ fun MainScreen(
         }
     }
 
-    /** 归档后重同步三状态（A-2 onComplete 等价动作）。 */
-    fun resyncArchiveState() {
-        useSAF = fileRepository.isUsingSAF()
-        fileUri = fileRepository.getFileUri()
-        defaultFile = fileRepository.getDefaultFile()
-    }
-
     /**
-     * 归档二选一执行编排（修订二 §15.3：两路径表逐行实现）。
-     * 编排层只执行 [archiveActionFor] 的决定；归档/清空各以 runCatching 兜底（E-1），
-     * 全程 IO（A-9：修正旧清空框主线程文件 IO）；TD-017：Failed 不得清空。
+     * 归档二选一执行编排（修订二 §15.3）：归档、清空、toast 都在共享编排里，这里只负责善后——
+     * 归档并清空后清刷新靶并刷新（主文件 mtime 键仅主界面触碰）。TD-017：归档失败不清空。
      */
     fun runArchiveAction(path: ArchivePath) {
-        val mdFile = getCurrentMarkdownFile()
         runArchive(
             context = context,
             scope = coroutineScope,
-            sourceMd = mdFile,
+            sourceMd = getCurrentMarkdownFile(),
             getTarget = { fileRepository.getArchiveFile() },
             wordbook = mainArchiveWordbook(),
             path = path,
             onCompleted = { shouldClear, _ ->
-                // A-2 onComplete 等价动作：两路径共用重同步三状态；归档并清空另加
-                // clearFileLastModified＋refreshEntryCount（主文件 mtime 键仅主界面触碰）
-                resyncArchiveState()
                 if (shouldClear) {
                     fileRepository.clearFileLastModified()
                     refreshEntryCount()
@@ -393,86 +392,78 @@ fun MainScreen(
         )
     }
 
-    // File selection launcher for changing to SAF mode
-    val changeFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/markdown")
-    ) { uri: Uri? ->
-        if (uri != null) {
-            fileRepository.saveFileUri(uri)
-            useSAF = true
-            fileUri = uri
-            fileRepository.clearFileLastModified()
-            refreshEntryCount()
+    /**
+     * 选定数据文件后的切换（specs 108(a)）：后台线程先校验（可写、授权可持久化）再切换；校验不过则提示，
+     * 配置保持不变。
+     *
+     * 切换成功后无条件补一次文件头：新建的或本就是空的文档由此成为合法空文档。补不上（文档空且
+     * 写不进）时，随后的刷新如实显示空文档——界面上的列表属于上一个文件，不能留着。
+     */
+    fun applySelectedFile(uri: Uri) {
+        coroutineScope.launch {
+            val switched = withContext(Dispatchers.IO) {
+                if (fileRepository.saveFileUri(uri)) {
+                    openCurrentDocument(context, fileRepository).initHeader() // 非空文档上是空操作
+                    true
+                } else {
+                    false
+                }
+            }
+            if (switched) {
+                fileRepository.clearFileLastModified()
+                showSetupGuideDialog = false
+                showSafInvalidDialog = false
+                refreshEntryCount(fileSwitched = true)
+            } else {
+                showToast(context, Microcopy.TOAST_FILE_NOT_WRITABLE)
+            }
         }
     }
 
-    // Launcher for opening an existing file from external storage (setup guide)
-    val openFileLauncher = rememberLauncherForActivityResult(
+    /** 「回退默认」（specs 108(b)）：用户显式选择后才清配置、释放授权并回到默认文件。 */
+    fun fallbackToDefault() {
+        coroutineScope.launch {
+            withContext(Dispatchers.IO) { fileRepository.clearFileUri() }
+            showSafInvalidDialog = false
+            fileRepository.clearFileLastModified()
+            refreshEntryCount(fileSwitched = true)
+        }
+    }
+
+    /** 「打开已有文件」：只选既有文档，不新建、不覆盖——重选文件、菜单二选一、首启引导共用。 */
+    val openExistingFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null) {
-            fileRepository.saveFileUri(uri)
-            useSAF = true
-            fileUri = uri
-            fileRepository.clearFileLastModified()
-            refreshEntryCount()
-            showSetupGuideDialog = false
-        }
+        if (uri != null) applySelectedFile(uri) // 在选择器里取消：什么都不做
     }
 
-    // Launcher for creating a new file in external storage (setup guide)
-    val createExternalFileLauncher = rememberLauncherForActivityResult(
+    /** 「新建文件」：菜单二选一与首启引导共用。 */
+    val createNewFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri: Uri? ->
-        if (uri != null) {
-            fileRepository.saveFileUri(uri)
-            useSAF = true
-            fileUri = uri
-            fileRepository.clearFileLastModified()
-            // Initialize header for new file
-            val mdFile = getCurrentMarkdownFile()
-            if (!mdFile.exists()) {
-                mdFile.initHeader()
-            }
-            refreshEntryCount()
-            showSetupGuideDialog = false
-        }
+        if (uri != null) applySelectedFile(uri)
     }
 
-    // Initialize on first launch
+    /** 「打开已有文件」的 MIME 范围（沿首启引导既有取值）。 */
+    val markdownMimeTypes = arrayOf("text/markdown", "text/*")
+
+    // 启动：刷新即判定（建文件、读、失效处置都在 refreshEntryCount 里）。此前这里先做「自定义目录文件
+    // 不可访问就清配置、回退默认文件」，无任何提示（TD-060）；现在读不到时保留配置与授权，进入失效态并弹框。
     LaunchedEffect(Unit) {
-        // Check if SAF URI is still valid
-        if (useSAF) {
-            val uri = fileUri
-            if (uri == null || !fileRepository.isFileUriValid()) {
-                fileRepository.clearFileUri()
-                useSAF = false
-                fileUri = null
-                defaultFile = fileRepository.getDefaultFile()
-            }
-        }
-
-        // Ensure default file exists
-        if (!useSAF) {
-            val mdFile = getCurrentMarkdownFile()
-            if (!mdFile.exists()) {
-                mdFile.initHeader()
-            }
-        }
-
         refreshEntryCount()
 
-        // 应用启动即重排提醒（TD-014：覆盖安装/force-stop 会丢闹钟，不能只等开机广播）
-
         // 旧数据一次性隔离迁移（2026-09-01 决策③）：为未隔离的边界形态内容行补 ZWSP，旧条目不再丢行。
-        // 幂等（无需迁移返回 null）；走 writeAll 原子写；完成后靠 mtime 轮询自然刷新 UI。
+        // 幂等（无需迁移返回 null）；完成后靠 mtime 轮询自然刷新 UI。读与写放在同一次持锁里——
+        // 分两次持锁时，其间分享接收追加的条目会被迁移产物（基于旧内容）覆写掉（TD-067③）。
         coroutineScope.launch(Dispatchers.IO) {
             try {
                 val mdFile = getCurrentMarkdownFile()
-                if (mdFile.exists()) {
-                    EntryParser.migrateLegacyIsolation(mdFile.readAll())?.let { migrated ->
-                        if (mdFile.writeAll(migrated)) {
-                            fileRepository.setFileLastModified(System.currentTimeMillis())
+                synchronized(FileOperationLock) {
+                    if (mdFile.exists()) {
+                        EntryParser.migrateLegacyIsolation(mdFile.readAll())?.let { migrated ->
+                            if (mdFile.writeAll(migrated)) {
+                                fileRepository.setFileLastModified(System.currentTimeMillis())
+                            }
                         }
                     }
                 }
@@ -487,6 +478,16 @@ fun MainScreen(
         if (fileRepository.isFirstLaunch()) {
             showSetupGuideDialog = true
         }
+    }
+
+    // 回到前台时重新判定（specs 108(c)(v)）：访问恢复即解除失效态并刷新；仍不可访问不重复弹框
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && accessFailed) refreshEntryCount()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Poll for file changes every 2 seconds with proper cancellation
@@ -522,11 +523,14 @@ fun MainScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Text(
-                                "已收集 $entryCount 条",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            // 数据文件读不到时不显示计数——那不是「已收集 0 条」（specs 108(c)(i)）
+                            if (!accessFailed) {
+                                Text(
+                                    "已收集 $entryCount 条",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -544,7 +548,7 @@ fun MainScreen(
                         }
                         // 多选入口（§7.1 方案 A）：浏览态常驻，条目数为 0 时隐藏（空列表无从选择）。
                         // contentDescription 直写沿本文件既有惯例（「菜单」同款），字面=§9.2 定稿
-                        if (entryCount > 0) {
+                        if (entryCount > 0 && !accessFailed) {
                             IconButton(onClick = { selectionMode = true }) {
                                 Icon(Icons.Default.CheckCircle, contentDescription = "多选")
                             }
@@ -568,17 +572,23 @@ fun MainScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("打开文件") },
+                                text = { Text(Microcopy.MENU_OPEN_FILE) },
                                 onClick = {
                                     showMenu = false
-                                    openFile(context, useSAF, fileUri, defaultFile)
+                                    if (accessFailed) {
+                                        // 读不到数据文件时查看器同样打不开：如实提示，不拉起一个注定失败的选择器
+                                        showToast(context, Microcopy.TOAST_READ_FAILED)
+                                    } else {
+                                        openFile(context, fileRepository.storageConfig())
+                                    }
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("自定义目录") },
+                                text = { Text(Microcopy.MENU_CUSTOM_DIR) },
                                 onClick = {
                                     showMenu = false
-                                    changeFileLauncher.launch("Appendo.md")
+                                    // 先选方式（打开已有文件／新建文件）——此前直接拉起新建文档选择器（specs 108(b)）
+                                    showStorageChooser = true
                                 }
                             )
                             DropdownMenuItem(
@@ -686,7 +696,10 @@ fun MainScreen(
                     // 第四格「归档」（修订二 93：清空/归档合并，点击触发二选一；旧长按清空退役）
                     OutlinedButton(
                         onClick = {
-                            if (entries.isEmpty()) {
+                            if (accessFailed) {
+                                // 读不到数据文件 ≠ 没有内容可归档（specs 108(c)(iii)、TD-075）
+                                showToast(context, Microcopy.TOAST_READ_FAILED)
+                            } else if (entries.isEmpty()) {
                                 // 触发守卫（§15.3 ②）：0 条不开框，消除旧路径双 toast 冗余
                                 showToast(context, Microcopy.TOAST_NOTHING_TO_ARCHIVE)
                             } else {
@@ -712,7 +725,18 @@ fun MainScreen(
             }
 
             // Content section
-            if (entries.isEmpty()) {
+            if (accessFailed) {
+                // 数据文件失效态（specs 108(c)(i)）：说明＋出口，取代列表与空态
+                StorageUnavailablePanel(
+                    safConfigured = fileRepository.isUsingSAF(),
+                    onPickFile = { openExistingFileLauncher.launch(markdownMimeTypes) },
+                    onFallbackDefault = { fallbackToDefault() },
+                    onRetry = { refreshEntryCount() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            } else if (entries.isEmpty()) {
                 // Empty state
                 Box(
                     modifier = Modifier
@@ -734,7 +758,7 @@ fun MainScreen(
                             "从任意应用分享链接或文字\n到本应用即可自动收集",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -838,7 +862,8 @@ fun MainScreen(
             text = {
                 Column {
                     Text(
-                        "建议将数据文件保存在外部存储位置，这样重装应用后数据不会丢失。",
+                        // specs 111：只对主列表数据作承诺——移入主题的条目与归档在应用私有目录，卸载即清除
+                        Microcopy.SETUP_GUIDE_LEAD,
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(modifier = Modifier.height(16.dp))
@@ -858,18 +883,18 @@ fun MainScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        openFileLauncher.launch(arrayOf("text/markdown", "text/*"))
+                        openExistingFileLauncher.launch(markdownMimeTypes)
                     }
                 ) {
-                    Text("打开已有文件", color = MaterialTheme.colorScheme.primary)
+                    Text(Microcopy.BTN_OPEN_EXISTING_FILE, color = MaterialTheme.colorScheme.primary)
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = {
-                        createExternalFileLauncher.launch("Appendo.md")
+                        createNewFileLauncher.launch("Appendo.md")
                     }) {
-                        Text("新建文件")
+                        Text(Microcopy.BTN_CREATE_NEW_FILE)
                     }
                     TextButton(onClick = { showSetupGuideDialog = false }) {
                         Text("暂不设置")
@@ -1006,35 +1031,67 @@ fun MainScreen(
         )
     }
 
-    // SAF 授权失效引导（TD-021）：数据仍在原文件中，绝不静默空列表
+    // 自定义目录访问失效引导（TD-021；specs 108 修订触发时机与正文）：配置与授权都保留，由用户选出口。
+    // 绝不静默清配置，也绝不把读不到呈现成空列表。
     if (showSafInvalidDialog) {
         AlertDialog(
-            onDismissRequest = { showSafInvalidDialog = false },
+            onDismissRequest = { showSafInvalidDialog = false }, // 关闭＝配置与授权保留（specs 108(c)）
             title = {
-                Text("数据文件访问已失效", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                Text(
+                    Microcopy.DLG_SAF_INVALID_TITLE,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error
+                )
             },
             text = {
-                Text("自定义目录的文件授权在应用更新后可能失效（本机系统行为），因此暂时读不到数据。\n\n你的数据仍在原文件中，不会丢失。可重选同一文件恢复访问，或回退到应用默认文件。")
+                Text(Microcopy.DLG_SAF_INVALID_BODY)
             },
             confirmButton = {
                 TextButton(onClick = {
                     showSafInvalidDialog = false
-                    changeFileLauncher.launch("Appendo.md") // 重选原文件恢复授权
+                    // 以「打开已有文件」重选：只选，不新建、不覆盖。此前用新建文档的契约，重选原文件不可靠（TD-061）
+                    openExistingFileLauncher.launch(markdownMimeTypes)
                 }) {
-                    Text("重选文件", color = MaterialTheme.colorScheme.primary)
+                    Text(Microcopy.BTN_RESELECT_FILE, color = MaterialTheme.colorScheme.primary)
                 }
             },
             dismissButton = {
+                TextButton(onClick = { fallbackToDefault() }) {
+                    Text(Microcopy.BTN_FALLBACK_DEFAULT, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        )
+    }
+
+    // 菜单「自定义目录」二选一（specs 108(b)「来路可回」：回退默认后仍能经此选回任一既有文件）
+    if (showStorageChooser) {
+        AlertDialog(
+            onDismissRequest = { showStorageChooser = false },
+            title = {
+                Text(Microcopy.MENU_CUSTOM_DIR, fontWeight = FontWeight.SemiBold)
+            },
+            text = {
+                Text(Microcopy.DLG_STORAGE_CHOOSER_BODY)
+            },
+            confirmButton = {
                 TextButton(onClick = {
-                    showSafInvalidDialog = false
-                    fileRepository.clearFileUri()
-                    useSAF = false
-                    fileUri = null
-                    defaultFile = fileRepository.getDefaultFile()
-                    fileRepository.clearFileLastModified()
-                    refreshEntryCount()
+                    showStorageChooser = false
+                    openExistingFileLauncher.launch(markdownMimeTypes)
                 }) {
-                    Text("回退默认", color = MaterialTheme.colorScheme.error)
+                    Text(Microcopy.BTN_OPEN_EXISTING_FILE, color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showStorageChooser = false
+                        createNewFileLauncher.launch("Appendo.md")
+                    }) {
+                        Text(Microcopy.BTN_CREATE_NEW_FILE)
+                    }
+                    TextButton(onClick = { showStorageChooser = false }) {
+                        Text(Microcopy.BTN_CANCEL)
+                    }
                 }
             }
         )
@@ -1043,21 +1100,39 @@ fun MainScreen(
     // Manual input dialog（WA-2：对话框本体迁共享组件 EntryInputDialog——草稿宿主持有）
     if (showInputDialog) {
         /**
-         * 追加保存核心（保存路径——查重＋节流旁注经共享 helper [chooseAppendToast]，§2.3）：
-         * 空→toast 保持开框；成功→toast（含重复旁注）＋刷新；**失败→toast 保持开框**（行为修正 1）。
+         * 追加失败且配置为自定义目录（specs 108(c)(ii)）：toast「追加失败」照旧；**收起输入框（草稿保留）并重弹
+         * 失效对话框**。不区分读失败与写失败——文件可读不可写时，同样是这个对话框的两条出口能解决的。
+         * 两个对话框不层叠：它们各是独立窗口，重建后叠放顺序会变。空内容校验不触发。
          */
-        fun performAppendSave(): Boolean =
-            tryAppend(context, getCurrentMarkdownFile(), inputContent, Microcopy.TOAST_APPENDED, true) {
+        fun onAppendFailed() {
+            if (inputContent.isNotBlank() && fileRepository.isUsingSAF()) {
+                showInputDialog = false
+                showSafInvalidDialog = true
+            }
+        }
+
+        /**
+         * 追加保存核心（保存路径——查重＋节流旁注经共享 helper [chooseAppendToast]，§2.3）：
+         * 空→toast 保持开框；成功→toast（含重复旁注）＋刷新；失败→toast（自定义目录下见 [onAppendFailed]）。
+         */
+        fun performAppendSave(): Boolean {
+            val saved = tryAppend(context, getCurrentMarkdownFile(), inputContent, Microcopy.TOAST_APPENDED, true) {
                 fileRepository.setFileLastModified(System.currentTimeMillis())
                 refreshEntryCount()
             } != null
+            if (!saved) onAppendFailed()
+            return saved
+        }
 
         /** 日历路径核心（75 先落盘；不带查重旁注沿现状）。返回落盘内容供预填。 */
-        fun performAppendForCalendar(): String? =
-            tryAppend(context, getCurrentMarkdownFile(), inputContent, Microcopy.TOAST_APPENDED, false) {
+        fun performAppendForCalendar(): String? {
+            val appended = tryAppend(context, getCurrentMarkdownFile(), inputContent, Microcopy.TOAST_APPENDED, false) {
                 fileRepository.setFileLastModified(System.currentTimeMillis())
                 refreshEntryCount()
             }
+            if (appended == null) onAppendFailed()
+            return appended
+        }
 
         EntryInputDialog(
             draft = inputContent,
@@ -1066,7 +1141,7 @@ fun MainScreen(
                 if (performAppendSave()) {
                     inputContent = ""
                     showInputDialog = false
-                } // 失败保持开框（行为修正 1）——草稿保留
+                } // 失败：默认模式保持开框（行为修正 1）；自定义目录下由 onAppendFailed 处置。草稿都保留
             },
             onRequestCalendar = {
                 val appended = performAppendForCalendar() ?: return@EntryInputDialog
@@ -1245,12 +1320,18 @@ private fun ThemeOptionButton(
     }
 }
 
-internal fun copyContent(context: android.content.Context, mdFile: MarkdownFileOperations) {
+internal fun copyContent(context: Context, mdFile: MarkdownFileOperations) {
     try {
+        val result = mdFile.readAllWithStatus()
+        if (result.failed) {
+            // 读不到 ≠ 没内容（TD-075）：此前读失败返回空串，被报成「暂无内容可复制」
+            showToast(context, Microcopy.TOAST_READ_FAILED)
+            return
+        }
         // 出口格式化（v1.3，specs 68~70）：经 parse 产物构建，无结构标记、无 ZWSP、秒级时间戳
-        val entries = EntryParser.parse(mdFile.readAll())
+        val entries = EntryParser.parse(result.content)
         if (entries.isEmpty()) {
-            showToast(context, "暂无内容可复制")
+            showToast(context, Microcopy.TOAST_NOTHING_TO_COPY)
             return
         }
         val content = EntryParser.formatForExport(entries)
@@ -1261,16 +1342,22 @@ internal fun copyContent(context: android.content.Context, mdFile: MarkdownFileO
         if (BuildConfig.DEBUG) {
             android.util.Log.e("MainScreen", "Copy failed", e)
         }
-        showToast(context, "复制失败")
+        showToast(context, Microcopy.TOAST_COPY_FAILED)
     }
 }
 
-internal fun shareContent(context: android.content.Context, mdFile: MarkdownFileOperations) {
+internal fun shareContent(context: Context, mdFile: MarkdownFileOperations) {
     try {
+        val result = mdFile.readAllWithStatus()
+        if (result.failed) {
+            // 读不到 ≠ 没内容（TD-075），同 [copyContent]
+            showToast(context, Microcopy.TOAST_READ_FAILED)
+            return
+        }
         // 出口格式化（v1.3，specs 68~70）：经 parse 产物构建，无结构标记、无 ZWSP、秒级时间戳
-        val entries = EntryParser.parse(mdFile.readAll())
+        val entries = EntryParser.parse(result.content)
         if (entries.isEmpty()) {
-            showToast(context, "暂无内容可分享")
+            showToast(context, Microcopy.TOAST_NOTHING_TO_SHARE)
             return
         }
         val content = EntryParser.formatForExport(entries)
@@ -1283,22 +1370,23 @@ internal fun shareContent(context: android.content.Context, mdFile: MarkdownFile
         if (BuildConfig.DEBUG) {
             android.util.Log.e("MainScreen", "Share failed", e)
         }
-        showToast(context, "分享失败")
+        showToast(context, Microcopy.TOAST_SHARE_FAILED)
     }
 }
 
 /** FileProvider authority 后缀（N-5/TD-052：与 manifest `${applicationId}.fileprovider` 联动）。 */
 private const val FILE_PROVIDER_AUTHORITY_SUFFIX = ".fileprovider"
 
-private fun openFile(context: android.content.Context, useSAF: Boolean, fileUri: Uri?, defaultFile: File) {
+/** 「打开文件」：数据文件交外部查看器。低频路径（见根 CLAUDE.md「用户使用习惯」第 2 条），不为它加失败态界面。 */
+private fun openFile(context: Context, config: StorageConfig) {
     try {
-        val uri = if (useSAF && fileUri != null) {
-            fileUri
+        val uri = if (config.useSaf && config.uri != null) {
+            config.uri
         } else {
             // N-5（TD-052）：file:// URI 在 targetSdk≥24 抛 FileUriExposedException →
             // FileProvider content:// URI（androidx.core 已含，零新依赖）；SAF 分支不变。
             androidx.core.content.FileProvider.getUriForFile(
-                context, context.packageName + FILE_PROVIDER_AUTHORITY_SUFFIX, defaultFile
+                context, context.packageName + FILE_PROVIDER_AUTHORITY_SUFFIX, config.defaultFile
             )
         }
         val intent = Intent(Intent.ACTION_VIEW).apply {
