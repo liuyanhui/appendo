@@ -68,6 +68,15 @@ internal object Microcopy {
     /** 分享无有效内容（76b 拒绝写入）。 */
     const val TOAST_NOTHING_TO_APPEND = "未找到可追加的内容"
 
+    /** 分享的是文件且没有可读文本：拒绝写入（specs 109）。 */
+    const val TOAST_FILE_NOT_SUPPORTED = "不支持接收文件，未追加"
+
+    /** 分享成功回执（字面保留原状，入常量）。 */
+    const val TOAST_RECEIVED = "Appendo已收到"
+
+    /** 分享成功＋重复旁注（分享路径不节流，与手动输入的旁注同字面）。 */
+    fun toastReceivedWithDuplicates(count: Int): String = TOAST_RECEIVED + duplicateSuffix(count)
+
     /** SAF 授权失效自动回退默认文件（TD-021：明示回退，防数据"无声分家"）。 */
     const val TOAST_APPENDED_TO_DEFAULT = "已追加到默认文件（自定义目录已失效，可打开 appendo 重选）"
 
@@ -247,6 +256,14 @@ internal object Microcopy {
     /** 单条删除确认（error 红＋振动，78 口径；主/题共用）。 */
     const val DLG_ENTRY_DELETE_TITLE = "删除条目"
     const val DLG_ENTRY_DELETE_BODY = "确定要删除这条内容吗？此操作无法撤销。"
+
+    /**
+     * 单条删除确认正文（specs 110）：完全相同的重复条目按 key 全删，[duplicates] 大于 1 时如实写明条数——
+     * 否则「这条」与实际删掉的对不上。
+     */
+    fun dlgEntryDeleteBody(duplicates: Int): String =
+        if (duplicates > 1) "有 $duplicates 条相同内容，将全部删除。此操作无法撤销。"
+        else DLG_ENTRY_DELETE_BODY
     const val TOAST_ENTRY_DELETED = "已删除"
     const val TOAST_ENTRY_DELETE_FAILED = "删除失败"
 
@@ -357,4 +374,59 @@ internal object Microcopy {
     /** 首次指路后缀（§15.4 U1：拼接序末位——基础→提醒附注→本后缀，单 toast 原则）。 */
     // 复审#7：首次移入指路兼告知「复制全部」不含已移入条目（发现性，会话级一次性）
     const val firstMoveGuideSuffix = "，可在顶栏『主题』查看；复制全部需在各主题内操作"
+
+    // ---- 归档／主题恢复（架构评审批次一：恢复下放 IO 后文案入常量，字面不变）----
+
+    const val DLG_RESTORE_TITLE = "追加到当前文档"
+    fun dlgRestoreBody(sourceLabel: String, sourceName: String, entryCount: Int): String =
+        "确定要将" + sourceLabel + " " + '"' + sourceName + '"' + " 中的 " + entryCount + " 条内容追加到当前文档吗？"
+
+    /** 源里没有条目时的反馈。 */
+    const val TOAST_RESTORE_SOURCE_EMPTY = "归档为空，无需追加"
+
+    /** 通用「取消」。 */
+    const val BTN_CANCEL = "取消"
+
+    // ---- 读失败与数据文件访问（架构评审批次一，specs 108、TD-075）----
+
+    /** 读类动作（复制全部／分享全部／归档／打开文件）读不到数据文件时的反馈——读不到 ≠ 没内容。 */
+    const val TOAST_READ_FAILED = "读取失败"
+
+    /** 复制全部／分享全部的既有四则，入常量。 */
+    const val TOAST_NOTHING_TO_COPY = "暂无内容可复制"
+    const val TOAST_COPY_FAILED = "复制失败"
+    const val TOAST_NOTHING_TO_SHARE = "暂无内容可分享"
+    const val TOAST_SHARE_FAILED = "分享失败"
+
+    /** 数据文件访问失效对话框（TD-021 标题沿用；specs 108 修订正文与触发时机）。 */
+    const val DLG_SAF_INVALID_TITLE = "数据文件访问已失效"
+
+    /**
+     * 失效对话框正文：原因须涵盖应用更新、重装、换机三种触发；对「文件已被移动或删除」措辞两可
+     * （不能再说「数据仍在原文件中」）；不用「本机系统行为」这类说法。
+     */
+    const val DLG_SAF_INVALID_BODY =
+        "自定义目录的数据文件暂时无法访问。常见原因：应用更新、重装或更换设备后访问授权失效，或文件已被移动、删除。" +
+            "\n\n重新选择原来的文件即可恢复访问；也可以改用应用默认文件。"
+
+    const val BTN_RESELECT_FILE = "重选文件"
+    const val BTN_FALLBACK_DEFAULT = "回退默认"
+
+    /** 主界面失效态（内容区取代列表与空态）：自定义目录与默认模式各一句，附各自的出口。 */
+    const val PANEL_SAF_UNAVAILABLE = "自定义目录的数据文件暂时无法访问"
+    const val PANEL_READ_FAILED = "读取数据文件失败"
+    const val BTN_PICK_FILE = "重新选择文件"
+
+    /** 重选文件校验不过（specs 108(a)）：配置不变。 */
+    const val TOAST_FILE_NOT_WRITABLE = "该文件不可写，未切换"
+
+    /** 菜单「自定义目录」二选一（来路可回：回退默认后仍能经此选回任一既有文件）。 */
+    const val MENU_CUSTOM_DIR = "自定义目录"
+    const val DLG_STORAGE_CHOOSER_BODY = "选择已有的数据文件，或新建一个。切换后主列表显示所选文件的内容。"
+    const val BTN_OPEN_EXISTING_FILE = "打开已有文件"
+    const val BTN_CREATE_NEW_FILE = "新建文件"
+
+    /** 首启存储引导首句（specs 111：只对主列表数据作承诺）。 */
+    const val SETUP_GUIDE_LEAD =
+        "建议将数据文件保存在外部存储位置，这样重装应用后主列表的数据不会丢失。移入主题的条目和归档保存在应用内，卸载会清除。"
 }

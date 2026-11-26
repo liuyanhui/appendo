@@ -22,10 +22,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.yiyue31.android.appendo.BuildConfig
-import com.yiyue31.android.appendo.util.FileBasedMarkdownFile
+import com.yiyue31.android.appendo.util.ArchiveTransaction
+import com.yiyue31.android.appendo.util.ArchiveTxResult
 import com.yiyue31.android.appendo.util.MarkdownFileOperations
-import com.yiyue31.android.appendo.util.MarkdownFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -34,7 +33,7 @@ import java.io.File
 
 /**
  * 归档共享编排（己批次 WB-1 自 MainScreen 抽取，设计 §3）：ArchiveOutcome/Path/Action/
- * 决策映射/archiveFile 单源＋参数化 [runArchive]＋词族 [ArchiveWordbook]＋二选一框
+ * 决策映射＋参数化 [runArchive]（归档事务本体见 util.ArchiveTransaction）＋词族 [ArchiveWordbook]＋二选一框
  * [ArchiveChoiceDialog]。MainScreen 与工作区两消费方（102(g)/106）。
  */
 
@@ -97,9 +96,11 @@ internal fun clearFailedAction(): ArchiveAction =
     ArchiveAction(Microcopy.TOAST_CLEAR_FAILED_ARCHIVED, shouldClear = false)
 
 /**
- * 参数化归档编排（WB-1，设计 §3）：归档段＋清空段＋toast 全留共享编排；
- * [onCompleted] 仅宿主善后（主界面＝resync＋clearFileLastModified＋refresh；工作区＝reloadKey++，
- * 不触碰 fileRepository 三态与主文件 mtime 键）。[getTarget] 返 null＝同秒后缀满→Failed 不覆盖。
+ * 参数化归档编排（WB-1，设计 §3）：归档、清空、toast 全在共享编排 [ArchiveTransaction] 与 [archiveActionFor]；
+ * [onCompleted] 仅宿主善后（主界面＝刷新；工作区＝reloadKey++，不触碰 fileRepository 三态与主文件 mtime 键）。
+ * [getTarget] 返 null＝同秒后缀满→放弃本次归档，不覆盖既有归档件。
+ *
+ * 读源、写归档件、清空在同一次持锁内完成（TD-067②）；源读失败反馈「读取失败」，不报「暂无内容」（TD-075）。
  */
 internal fun runArchive(
     context: Context,
@@ -111,57 +112,31 @@ internal fun runArchive(
     onCompleted: (shouldClear: Boolean, outcome: ArchiveOutcome) -> Unit
 ) {
     scope.launch {
-        val outcome = withContext(Dispatchers.IO) {
-            val target = getTarget()
-            if (target == null) ArchiveOutcome.Failed
-            else runCatching { archiveFile(context, sourceMd, target) }.getOrDefault(ArchiveOutcome.Failed)
+        val (target, result) = withContext(Dispatchers.IO) {
+            val file = getTarget()
+            file to ArchiveTransaction.run(context, sourceMd, file, clearSource = path == ArchivePath.ARCHIVE_AND_CLEAR)
         }
-        val archiveName = (outcome as? ArchiveOutcome.Archived)?.file?.name ?: ""
-        val action = archiveActionFor(outcome, path, archiveName, wordbook)
-
-        if (outcome is ArchiveOutcome.Archived && action.shouldClear) {
-            val cleared = withContext(Dispatchers.IO) {
-                runCatching { sourceMd.clear() }.getOrDefault(false)
+        when (result) {
+            ArchiveTxResult.SourceReadFailed -> {
+                showToast(context, Microcopy.TOAST_READ_FAILED)
+                onCompleted(false, ArchiveOutcome.Failed)
             }
-            if (!cleared) {
+            ArchiveTxResult.ClearFailed -> {
                 showToast(context, clearFailedAction().toast!!)
-                onCompleted(false, outcome)
-                return@launch
+                onCompleted(false, ArchiveOutcome.Archived(target!!))
+            }
+            else -> {
+                val outcome = when (result) {
+                    is ArchiveTxResult.Archived -> ArchiveOutcome.Archived(result.file)
+                    ArchiveTxResult.NothingToArchive -> ArchiveOutcome.NothingToArchive
+                    else -> ArchiveOutcome.Failed
+                }
+                val archiveName = (outcome as? ArchiveOutcome.Archived)?.file?.name ?: ""
+                val action = archiveActionFor(outcome, path, archiveName, wordbook)
+                action.toast?.let { showToast(context, it) }
+                onCompleted(action.shouldClear && outcome is ArchiveOutcome.Archived, outcome)
             }
         }
-        action.toast?.let { showToast(context, it) }
-        onCompleted(action.shouldClear && outcome is ArchiveOutcome.Archived, outcome)
-    }
-}
-
-/**
- * Archive current content to a new file（writeAll 写盘段逐字节等价；调用方负责 IO 线程）。
- */
-private fun archiveFile(
-    context: Context,
-    currentMdFile: MarkdownFileOperations,
-    archiveFile: File
-): ArchiveOutcome {
-    return try {
-        val currentContent = currentMdFile.readAll()
-        if (currentContent.isBlank() || !currentContent.contains("## ")) {
-            return ArchiveOutcome.NothingToArchive
-        }
-        val contentWithoutHeader = if (currentContent.startsWith(MarkdownFormatter.FILE_HEADER)) {
-            currentContent.substring(MarkdownFormatter.FILE_HEADER.length)
-        } else {
-            currentContent
-        }
-        val archiveMdFile = FileBasedMarkdownFile(context, archiveFile)
-        if (!archiveMdFile.writeAll(MarkdownFormatter.FILE_HEADER + contentWithoutHeader)) {
-            return ArchiveOutcome.Failed
-        }
-        ArchiveOutcome.Archived(archiveFile)
-    } catch (e: Exception) {
-        if (BuildConfig.DEBUG) {
-            android.util.Log.e("ArchiveFlow", "Archive failed", e)
-        }
-        ArchiveOutcome.Failed
     }
 }
 
