@@ -51,7 +51,6 @@ import com.yiyue31.android.appendo.data.FileRepository
 import com.yiyue31.android.appendo.data.TopicCreateResult
 import com.yiyue31.android.appendo.data.TopicDeleteResult
 import com.yiyue31.android.appendo.data.TopicDocument
-import com.yiyue31.android.appendo.data.TopicNameValidation
 import com.yiyue31.android.appendo.data.TopicRenameResult
 import com.yiyue31.android.appendo.data.TopicRepository
 import com.yiyue31.android.appendo.util.EntryParser

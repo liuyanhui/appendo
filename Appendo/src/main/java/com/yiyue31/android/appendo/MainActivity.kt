@@ -113,7 +113,9 @@ fun AppendoNavHost(
                 navArgument("filePath") { type = NavType.StringType }
             )
         ) { backStackEntry ->
-            val filePath = Uri.decode(backStackEntry.arguments?.getString("filePath") ?: "")
+            // 发送侧 Uri.encode 一次，Navigation 对 String 类型的路径参数解码一次——接收侧不再解码
+            // （此前多解一次，路径里的字面「%」被解坏，TD-073）
+            val filePath = backStackEntry.arguments?.getString("filePath") ?: ""
             TopicWorkspaceScreen(
                 filePath = filePath,
                 fileRepository = fileRepository,
@@ -149,8 +151,8 @@ fun AppendoNavHost(
                 }
             )
         ) { backStackEntry ->
-            val encodedPath = backStackEntry.arguments?.getString("filePath")
-            val filePath = encodedPath?.let { Uri.decode(it) }
+            // 解码由 Navigation 完成（同 topic_workspace 路由），接收侧不再解码（TD-073）
+            val filePath = backStackEntry.arguments?.getString("filePath")
             val kind = ArchiveEntryKind.fromRouteValue(backStackEntry.arguments?.getString("kind"))
             val file = File(filePath ?: "")
 
