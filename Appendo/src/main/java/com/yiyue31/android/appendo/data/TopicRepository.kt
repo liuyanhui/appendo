@@ -223,8 +223,8 @@ class TopicRepository(
      * （有 key 无文件 = 幽灵主题），失败返 [TopicCreateResult.WriteFailed]。
      *
      * 事务前创建空文档，列表即时可见、空可删（取消留空文档可删可复用，§6.5 创建时机取舍）。
-     * writeAll 走 atomicWrite，其 `createTempFile` 位于 try 之外（目录只读时抛未捕获异常），
-     * 故以 runCatching 一并映射失败（T-03 同款异常边界，勿改既有 atomicWrite）。
+     * writeAll 走 atomicWrite，建临时件、写入、改名各段的异常都在其中吞为 false（目录只读时即失败）；
+     * 外层仍以 runCatching 兜底，映射为 WriteFailed。
      */
     fun createEmptyTopic(rawName: String): TopicCreateResult {
         val topics = listTopics()

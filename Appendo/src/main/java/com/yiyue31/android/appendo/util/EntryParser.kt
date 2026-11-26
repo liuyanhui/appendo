@@ -371,7 +371,7 @@ object EntryParser {
         return lines.joinToString("\n") + if (endsWithNewline) "\n" else ""
     }
 
-    // ==================== 边界算法 + 恢复判定（T-004）====================
+    // ==================== 单条编辑的边界算法（T-004；SAF 恢复判定在 SafMarkdownFile.ensureConsistent）====================
 
     /**
      * 定位 [key] 相等的**首个**条目在 [content] 中的行区间（specs 110，单条编辑用）。
@@ -403,25 +403,5 @@ object EntryParser {
             result.addAll(lines.subList(endIndex, lines.size))
         }
         return result
-    }
-
-    /** SAF 恢复判定结果。 */
-    data class RecoveryAction(
-        val useBackup: Boolean,
-        val reason: String
-    )
-
-    /**
-     * SAF 软恢复判定（纯函数）：.pending 存在表示上次写入未确认、主文件可能脏 → 用 .bak 恢复。
-     * - 无 .pending：正常，不恢复。
-     * - 有 .pending + 有 .bak：从 .bak 恢复（上层 readAllWithStatus 返回 recovered=true 提示）。
-     * - 有 .pending + 无 .bak：无可恢复内容，仅清 .pending、不提示（TD-018 移除了无消费方的提示标志）。
-     *
-     * 「有 .bak」是否可信（备份是否完整落盘）由 SafMarkdownFile 在回写前另行核对，不在本函数内。
-     */
-    fun decideRecovery(pendingExists: Boolean, bakExists: Boolean): RecoveryAction = when {
-        !pendingExists -> RecoveryAction(useBackup = false, reason = "正常")
-        bakExists -> RecoveryAction(useBackup = true, reason = "上次写入未完成，从备份恢复")
-        else -> RecoveryAction(useBackup = false, reason = "上次写入未完成，但无备份可用")
     }
 }

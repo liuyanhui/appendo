@@ -415,25 +415,7 @@ class EntryParserTest {
         assertTrue(joined.contains("${EntryParser.ISOLATION_MARKER}## 2026-07-20 08:00:00"))
     }
 
-    // ---------- decideRecovery（T-004）----------
-
-    @Test
-    fun decideRecovery_noPending_noRecovery() {
-        val r = EntryParser.decideRecovery(pendingExists = false, bakExists = true)
-        assertFalse(r.useBackup)
-    }
-
-    @Test
-    fun decideRecovery_pendingWithBak_recovers() {
-        val r = EntryParser.decideRecovery(pendingExists = true, bakExists = true)
-        assertTrue(r.useBackup)
-    }
-
-    @Test
-    fun decideRecovery_pendingWithoutBak_noRecovery() { // TD-018：仅清标记、不提示，与实现一致
-        val r = EntryParser.decideRecovery(pendingExists = true, bakExists = false)
-        assertFalse(r.useBackup)
-    }
+    // SAF 软恢复的判定不在本类：见 SafMarkdownFileTest（经 I/O 缝覆盖全部分支，含备份字节数核对）。
 
     // ---------- countEntries 公开纯函数（T-01 钉死：宽松正则计数，TD-010 防复发）----------
 

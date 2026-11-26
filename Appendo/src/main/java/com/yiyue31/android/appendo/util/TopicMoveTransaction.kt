@@ -90,9 +90,7 @@ object TopicMoveTransaction {
      *    失效时误当「不存在」起步覆写；读失败/授权失效→ [MoveResult.TargetReadFailed]（源未动）；
      * 4. 去重计算：toAdd = 所选 − 目标已有；skipped = 所选 ∩ 目标已有（87；→ TargetReadFailed）；
      * 5. 目标写 target.writeAll(目标全文 + toAdd 升序拼接)（→ [MoveResult.TargetWriteFailed]）。
-     *    特别地：FileBasedMarkdownFile.atomicWrite 的 `File.createTempFile` 位于其 `return try`
-     *    之外（目标目录只读时抛**未捕获异常**）——由本段 runCatching 捕获映射 TargetWriteFailed
-     *    （89(c) 注入正落此分支）；**勿改既有 atomicWrite 的异常边界**（R11 不扩大改动面）；
+     *    两个实现都把写失败（含目标目录只读、建不出临时件）吞为 false；本段 runCatching 仍包一层以防万一；
      * 6. 源删 source.deleteEntries(keys)（→ [MoveResult.SourceDeleteFailed]）。T-02 实现已把
      *    一切异常吞为 null 返回（null ⟺ 操作未发生），null 即映射 SourceDeleteFailed；
      *    runCatching 仍包以防万一。
