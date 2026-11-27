@@ -109,8 +109,7 @@ internal object Microcopy {
     // N＝所选条数＝moved＋skippedExisting（＋missingFromSource，恒 0 不显示——keys 取自当前源
     //    解析，所选必在源；成功文案 N 取实际 moved 实写数）；
     // M＝目标已存在跳过条数（skippedExisting，去重 key＝timestamp|content 与归档恢复同源）；
-    // K＝提醒取消数（独立附注，非条目计数；实际取消按 ts 计——一条提醒覆盖同 ts 全部条目，
-    //    附注数字为同 ts 连坐防护（§8.2 ③）过滤后的实际取消数）。
+    //    （原第三口径 K＝提醒取消数，已随自建提醒退役移除。）
 
     /** 执行中按钮（对话框 3；89(p) 可感知进行反馈，事务在 Dispatchers.IO 不 ANR）。 */
     const val BTN_MOVING = "移入中…"
@@ -374,7 +373,7 @@ internal object Microcopy {
     /** 触发守卫（§15.3：主列表 0 条点击 → toast 不开框；现状字面常量化）。 */
     const val TOAST_NOTHING_TO_ARCHIVE = "暂无内容可归档"
 
-    /** 首次指路后缀（§15.4 U1：拼接序末位——基础→提醒附注→本后缀，单 toast 原则）。 */
+    /** 首次指路后缀（§15.4 U1：拼接在移入成功 toast 之后，单 toast 原则）。 */
     // 复审#7：首次移入指路兼告知「复制全部」不含已移入条目（发现性，会话级一次性）
     const val firstMoveGuideSuffix = "，可在顶栏『主题』查看；复制全部需在各主题内操作"
 

@@ -36,8 +36,7 @@ import java.util.Date
  * - [MoveFlowStep] ＋ MainScreen 侧状态机驱动：对话框 1 目标选择 → 2 新建命名 ⇄ 2b 同名指路
  *   → 3 确认（含执行中/失败重试态）；取消路径逐对话框定义（见各组件 KDoc）；
  * - [EntryPreviewDialog]：多选态长按预览（82 修订 b，§7.4）。
- * - 提醒联动取消退役（95(e)，T-23）：确认框 K 行改保留告知（[Microcopy.reminderKeepLine]）；
- *   旧 [~~remindersToCancel~~] 纯函数与「提醒失效」口径一并退役（§20.3/§20.5）。
+ * - 提醒联动已随自建提醒退役整体移除（95(e)，specs 16.C）：确认框不再有提醒相关的行。
  *
  * 颜色全部经 MaterialTheme.colorScheme（P6/P7/P8）：确认/创建/移入该主题按钮＝primary、
  * 辅助小字＝onSurfaceVariant、零写死色；用户可见字面全部经 [Microcopy]（§9 定稿）。
@@ -52,7 +51,7 @@ internal enum class MoveFlowStep { SELECT_TARGET, NEW_TOPIC, SAME_NAME, CONFIRM 
 
 /**
  * 对话框 1 目标选择（§8.1）：主题列表 createdAt 倒序（[TopicRepository.listTopics] 序），
- * 名称主文字＋「yyyy-MM-dd HH:mm · N 条」弱化小字（P3/P8，onSurfaceVariant——格式与归档列表
+ * 名称主文字＋「N 条 · 创建时间」弱化小字（P3/P8，onSurfaceVariant——时间格式与归档列表
  * [ArchiveRepository.formatTimestamp] 同源）；末项「新建主题…」（primary，P6 组件级用途）。
  * 点击已有主题 → [onSelect]（目标＝该主题，进对话框 3）；末项 → [onNewTopic]（进对话框 2）；
  * 点外/返回 → [onDismiss]（关全部，保持多选态与选中集）。
@@ -197,8 +196,8 @@ internal fun SameNameDialog(
 }
 
 /**
- * 对话框 3 确认（§8.1，84(d)）：正文＝后果去向两行＋K>0 提醒行（K 为预览值，§8.2 ②在成功
- * 回调内重算）；辅助小字 onSurfaceVariant（P8）。
+ * 对话框 3 确认（§8.1，84(d)）：正文＝去向一句（后果与去向并一句，specs 92 修订注；按动词分场景，
+ * 见下）；辅助小字 onSurfaceVariant（P8）。
  * 确认按钮三态：[executing]＝禁用＋「移入中…」（89(p) 可感知进行反馈）；[failed]＝「重试」
  * （对话框保持、保持勾选与目标，一键重试幂等收敛，84(b)）；其余＝「移入」（primary）。
  * 执行中「取消」与点外关闭一并禁用（事务在途，防中途关框竞态）。

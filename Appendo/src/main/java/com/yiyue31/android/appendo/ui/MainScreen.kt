@@ -94,7 +94,7 @@ import kotlinx.coroutines.withContext
 // 振动时长常量与 performVibration 已随 SwipeCard 骨架共享下沉（T-13，A-4/E-3），本文件直接引用
 private const val FILE_CHANGE_POLL_INTERVAL_MS = 2000L
 
-// parseMarkdownEntries 委托给 EntryParser（v1.1 收敛）；保留至 T-016 迁移现有调用方后删除。
+// parseMarkdownEntries 委托给 EntryParser 的薄包装（v1.1 收敛；主界面与归档详情页在用）。
 fun parseMarkdownEntries(content: String): List<LinkEntry> =
     EntryParser.parse(content).map { LinkEntry.from(it) }
 
