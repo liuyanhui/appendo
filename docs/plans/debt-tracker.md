@@ -274,7 +274,7 @@ TD-010 ~ TD-015 全部修复并随 v1.2.1 发布（详见 CHANGELOG 1.2.1、`tas
 | TD-081 | 仅文件分享不接收（specs 109） | f32e9ea |
 | TD-085 | 删 `readAllForExternal`、`count()`、时间戳版重载、`findEntryBounds`／`buildDeletedLines`、`decideRecovery`；主源码树的死 import 清零 | 09a9baa、ebd5353、fd8533b、15b0468 |
 | TD-088① | `ISOLATION_MARKER` 写成 Kotlin 转义 | 535a936 |
-| TD-089 | 文档与注释漂移：`architecture.md`、README、CHANGELOG、test-cases、源码注释已随批修订；specs 需求 11 加就地注；**包级 `CLAUDE.md`（根／util／data／ui／test）未改**——按项目规则须经用户同意，待请示 | 本节所在提交 |
+| TD-089 | 文档与注释漂移：`architecture.md`、README、CHANGELOG、test-cases、源码注释已随批修订；specs 需求 7、11 加就地注；包级 `CLAUDE.md`（主包／util／data／ui／test）于 2026-11-27 经用户同意后重写（根 `CLAUDE.md` 无需改动）；包级 `README.md`、`CODINGRULES.md`、`saf-poc-spike.md` 与历史设计文档的替代指针同日补齐 | ce500a9 及 2026-11-27 的文档清理提交 |
 
 **部分落地**
 
@@ -292,3 +292,31 @@ TD-010 ~ TD-015 全部修复并随 v1.2.1 发布（详见 CHANGELOG 1.2.1、`tas
 - **TD-090 恢复件文件名的哈希碰撞未防护**（批次一设计评审发现）：`.bak`／`.pending` 按 `uri.hashCode()` 命名，两个不同 URI 同哈希且其一留有未消费恢复件时，恢复件互串（概率约 10⁻⁹ 量级）。修法方向：文件名改用 URI 的完整摘要（如 SHA-256 前 16 位），升级时清理旧名恢复件。优先级：低。随批次二存储重构处理。
 - **TD-091 SAF 软恢复不具备断电安全**（批次一设计评审发现；**已修**，残余如下）：此前 `.bak` 不 fsync、不记字节数，断电可能留下「标记在、备份没落盘」，下次启动把空或半截备份盖回主文件。现按「备份落盘 → 带字节数的标记落盘 → 写主文件 → 删标记」写入，回滚前核对字节数（提交 7a1903c）。残余：① 断电与内核崩溃无法实测，正确性靠状态论证（`architecture.md` §4.2）与 `SafMarkdownFileTest`；② 目录项落盘失败（`Os.fsync` 报错被忽略）时仍有「标记没留住、主文件写到一半」的窗口，没有更底层的手段；③ 恢复不了的失效态不自愈。优先级：低（已知边界，README 已声明）。
 - **TD-092 旧版本残留的 `.tmp_<随机>.md` 孤儿临时件不按新规则清理**：新命名是 `.tmp_<n>.tmp`；旧形态恰是合法主题名的形态（如 `X.md.tmp`），不能按前缀清。仅升级前发生过写中断才存在，用户可手动删。优先级：低。
+- **TD-093 SAF 写入协议的断电安全有一个未验证的前提**（2026-11-27 文档清理时发现）：协议按「备份落盘 → 标记落盘 → 写主文档 → 删标记」执行，三态论证默认第 3 步主文档的写入已经落盘；而 `AndroidSafDocumentIo.write` 对 `sync` 失败一律忽略。本机存储类 provider 上 `sync` 生效，前提成立。`sync` 不生效的 provider（经管道或代理描述符承接写入的云盘）上，标记删除后断电，主文档可能停在旧内容或半写状态，且没有标记可回滚；进程被杀不受影响（写入中途标记还在）。未实测，取决于 provider 行为——由 TD-005 的 PoC 回答（已补问「描述符是普通文件还是管道」）。修法方向：描述符是普通文件而 `sync` 失败时按写失败处理（保留标记）；是管道则维持现状，由 provider 自行保证。优先级：低（当前使用场景为本机存储；README 已补前提）。
+
+### 存量条目复核（2026-11-27，文档清理时逐条对照代码；原文不改，状态以本表为准）
+
+| TD | 现状 |
+|---|---|
+| TD-003 Robolectric 不可用 | 环境限制不变，影响已减半：SAF 存储逻辑经 I/O 缝在 JVM 上测（`SafMarkdownFileTest`），界面与真实 provider 的行为仍靠 qa 包真机验证 |
+| TD-005 SAF PoC 待填 | 未动：`docs/background/saf-poc-spike.md` 的代码描述一节 2026-11-27 已按现行实现更新，并补问「写入描述符是普通文件还是管道」；结论仍待真机。它同时决定 TD-093 的前提在哪些 provider 上成立 |
+| TD-006 SAF instrumented 测试待补 | ✅ 关闭：阻塞前提（FileProvider）早已不成立；存储逻辑的测试需求由 I/O 缝＋JVM 覆盖满足，`src/androidTest` 源集未建，也不再需要为 SAF 存储逻辑而建 |
+| TD-008 onClick 主线程 I/O | 范围缩小：归档恢复、归档并清空、旧数据迁移已下放 IO；仍在主线程的是追加／删除／更新／复制／分享（两宿主）与归档页操作后的重载 |
+| TD-009 .bak 文件驻留 | 维持，已有出口：切换数据文件或回退默认且恢复件可消费时清理（`releaseRecoveryFiles`）；消费不了的最多每个 URI 两件 |
+| TD-020 ② 重复时间戳语义零覆盖 | ✅ 关闭：按 `EntryKey` 寻址后有专门用例（`FileBasedMarkdownFileIntegrityTest`、`EntryDeletionIntegrationTest`）。同条 ④（rename 失败退化分支的注入式测试）仍无 |
+| TD-030 `count()` 与 `countEntries` 重复 | ✅ 关闭：接口的 `count()` 已删（无调用方），计数只用 `EntryParser.countEntries` |
+| TD-031 「全删 × 空内容区域」无专门用例 | ✅ 关闭：`EntryDeletionIntegrationTest.deleteLastRemainingEntry_leavesHeaderOnlyFile`（全删归一化为纯文件头） |
+| TD-034 `nextTimestamp` 亚毫秒重复 | ✅ 已修（2026-11-26）：比较前截断到毫秒，`EntryParserIntegrityTest` 钉死 |
+| TD-035 `concurrentAppend` flake | 未动（负载相关，遇 flake 复跑） |
+| TD-037 空主题详情「此归档为空」文案 | 失效：主题详情页已由工作区承接（v1.5），不再有这条路径 |
+| TD-038 空源 toast「归档为空」名词偏 | 失效：主题页左滑恢复已退役（v1.6.0），「归档为空，无需追加」只在归档恢复出现，名词相符 |
+| TD-041 test 目录 CLAUDE.md 清单滞后 | ✅ 关闭：2026-11-27 重写，收录全部 33 个测试类 |
+| TD-045 `TopicMoveDialogs` KDoc 旧序失真 | ✅ 关闭：2026-11-27 改为「N 条 · 创建时间」 |
+| TD-046 A8 相关注释措辞校准 | 未动（低优先） |
+| TD-047 主包 CLAUDE.md 路由清单陈旧 | ✅ 关闭：2026-11-27 重写 |
+| TD-056 归档恢复去重镜像腿 | 补注：当时以 `selectRestoreAdditions` 纯函数收口，测试仍不触达生产写入；2026-11-26 起测试直调 `appendMissingEntries`／`restoreFromFile`，`selectRestoreAdditions` 已删 |
+
+**自 `topic-move-handoff.md` 转入的待办**（该快照 2026-11-24 写于 v1.6.1 发布后，2026-11-27 归档到 `completed/`）
+
+- **用户数据裁定（2026-11-24 起，仍待裁定）**：主文件原有 4 条真实笔记，其中两条（11-17 addyosmani、11-20 poteto 链接）于 2026-11-23 夜经应用内路径被删（疑为用户手动），现存 2 条。完整 4 条的备份在开发机 `D:/tmp/main-before.md`（2026-11-27 核对仍在）。是否恢复待用户裁定，**勿擅自回写**。
+- **真机降级腿**（JVM 主判／论证在案，配方受限）：TC-043b（并发注入）、TC-104／105（进程死亡配方被 ROM 拒）、TC-106、TC-095b、TC-098b；TC-097b 自 2026-11-26 起有 JVM 主通道（`ArchiveTransactionTest`）。目检项：振动触感、深色标题行可读性、长按复制粘贴核对无隐形字符、首字标颜色观感、「不保留活动」下草稿恢复。

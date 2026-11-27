@@ -6,9 +6,11 @@
 
 ## 测试规范
 
-- 测试位于 `Appendo/src/test/java/...`（与主源码同包路径）；测试类命名 `<被测类>Test.kt`（先例：EntryParserTest/TopicMoveTransactionTest 等 18 个）
+- 测试位于 `Appendo/src/test/java/...`（与主源码同包路径）；测试类命名 `<被测类>Test.kt`（现有 33 个，清单见该目录的 `CLAUDE.md`）
 - 覆盖率不作数字硬指标——以 `docs/test-cases.md` 的用例映射与分级门槛为准（P0 用例须有对应自动化或真机走查）
 - 测试内容应包括：正常路径、边界条件、异常输入
+- 覆盖生产路径的用例必须直调生产逻辑，不得只测一份与生产镜像的算法（`EntryDeletionIntegrationTest` 曾因此空转，见 debt-tracker TD-070）
+- 读不了 Android 的路径，把 I/O 抽成可注入的缝再测（先例 `util/SafDocumentIo`），不要为了测试去改生产的异常边界
 - 修复 bug 时，必须先编写能复现 bug 的测试，再编写修复代码
 - 测试框架和工具的选择需与用户确认
 

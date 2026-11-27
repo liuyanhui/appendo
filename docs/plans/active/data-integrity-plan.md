@@ -6,6 +6,7 @@
 > | 2026-11-26 | Yiyue + Claude | 首次创建（设计 `docs/design/data-integrity-design.md` 同批）。用户 2026-11-26「You can move ahead」＝设计、计划、编码自行推进，发布与推送前回报 |
 > | 2026-11-26 | Yiyue + Claude | **评审修订后执行启动**：单路子评审 10 项全部采纳（设计修订记录同日第二条）。计划侧改动：D-03 改为「只加重载不删旧版」，删旧版并入 D-07，保证每个提交可编译；D-04 增写入协议（断电安全）；D-06 增「源读失败」；D-08 按修订后的触发点与层叠方式 |
 > | 2026-11-27 | Yiyue + Claude | **编码与文档随动完成**（§4、§5 已填）：D-01~D-12 落码并提交，JVM 366 / 0 / 0；真机验收（D-13）未执行。两处偏离原计划：评审交接文档未归档（批次二仍以它为输入，留 `active/` 并加进度注）；D-12 之外顺带删了已无调用方的 `EntryParser.decideRecovery` |
+> | 2026-11-27 | Yiyue + Claude | **文档清理**（用户指示「先更新相关文档，清理过期文档和内容。最后再真机验收」）：包级 `CLAUDE.md` 重写、两份过期计划归档、历史设计文档加修订指针、specs 两条就地注转正、TD-093 新登记——见 §4 同日第二条。真机验收（D-13）仍待设备 |
 
 > **_resume_**：新会话读本文件＋`docs/design/data-integrity-design.md` 即可续接。判据唯一源＝`docs/test-cases.md`；债务＝`docs/plans/debt-tracker.md`；需求修订＝`docs/specs.md` 第 17 章。工作分支 `batch1-data-integrity`。
 
@@ -97,6 +98,7 @@
 - **2026-11-27 文档随动**：`architecture.md`（§1~§4、§6~§12）、README、CHANGELOG（未发布段）、`test-cases.md` v1.3（11x 段 TC-110~126＋随动改写）、`debt-tracker.md` 结项登记（TD-057~089 状态、新登记 TD-090~092）、`specs.md` 两条就地注（需求 7、11——待用户确认）、设计 §7、本计划 §4/§5。
 - **偏离原计划**：① 评审交接文档 `arch-review-handoff.md` **未归档**——批次二（TD-063~066）尚未立项，仍是它的输入；已加进度注，留 `active/`。② 设计 §5 的「不做」项未做（TD-088② FileProvider 收窄）。③ 新发现并顺手处理：`EntryParser.decideRecovery` 在软恢复重写后已无调用方（连同 3 个只测它自己的用例删除）。
 - **未完成**：D-13 真机验收（2026-11-26、27 均无设备连接）；包级 `CLAUDE.md` 随动待用户同意。
+- **2026-11-27 文档清理**（用户指示「先更新相关文档，清理过期文档和内容。最后再真机验收」）：① 包级 `CLAUDE.md` 五份按该指示重写（主包、util、data、ui、test；根 `CLAUDE.md` 未动）——上条「待用户同意」自此了结；② 归档两份计划：`docs/plans/PLANS.md` → `completed/initial-scaffold-milestones-plan.md`，`active/topic-move-handoff.md` → `completed/topic-move-handoff.md`（其待办转入 debt-tracker）；③ 历史设计文档加修订指针或注（`design.md`、`topic-move`、`workspace-completion`、`note-detail-edit`、`export-format`、`td-015`、`td-051` 七份），`background/saf-poc-spike.md` 的代码描述按现行实现更新；④ specs 需求 7、11 两条就地注按该指示转正；⑤ `debt-tracker.md` 存量条目复核表；⑥ 源码过期注释修正（`TopicMoveDialogs.kt`、`Microcopy.kt`、`MainScreen.kt`）；⑦ README 构建要求与主包 README 随动。清理中登记 TD-093（SAF 写入协议断电安全的前提未验证：只补文档，不改代码）。
 
 ## 5. 门禁台账（证据＝提交短哈希＋测试类或真机证据位置）
 

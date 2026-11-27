@@ -7,6 +7,7 @@
 > | 2026-11-18 | Yiyue + Claude | 首次创建（草案） |
 > | 2026-11-18 | Yiyue + Claude | **三视角设计评审修订（v2）**：架构/工程/测试 21 项必修全落——段A 等价口径重裁定（两处声明式行为修正）/MoveFlowHolder 草稿与指路旗标承载/归档解析尾部锚定含后缀形态＋同秒后缀主界面随批统一/词族对象 ArchiveWordbook/§8 补 MainActivity＋ArchiveListScreen/§7 九条全部新落标注/TC-ID 09x 段方案/新增定位去失实引用。**定稿（2026-11-18 用户确认「定稿」）**——test-cases v1.1 追加与执行计划启动 |
 > | 2026-11-19 | Yiyue + Claude | **§12 修订追加——F1 标题行（16.D 修订注一落地，定稿）**：真机发现顶栏五槽挤压标题槽（名截断＋计数不渲染，用户目检确认）→用户裁定方案 c（三动作留顶栏零反转）→三视角评审 20 项（3 必修簇：计数闪烁回归防护/随动义务/行为规范六约束）→specs 修订注一定稿（用户裁定委托）→本节落地：TopicTitleRow（22sp onSurface 非交互/2 行 28 字容量已知限制）＋headerSlot 参数化随列表滚动＋MultiSelectTopBar contextName 两行标题＋titleCount/hasLoaded 独立计数（仅成功分支赋值）＋四态行为表＋scrollToItem(1) 随动＋空态 TITLE 行退役去重；§4.4/§4.5 就地注＋topic-move-design §22.1 就地注＋test-cases v1.1.2 三判据随动。聚焦工程评审后编码 |
+> | 2026-11-27 | Yiyue + Claude | **后续修订指针（架构评审批次一，不改前文）**：工作区的单条编辑由 `updateEntry(ts, newContent)`（按时间戳命中首条）改为按 `EntryKey`（时间戳＋内容）保存，草稿归属由 `lastEditedTs` 改为 `lastEditedKey`（specs 110）；`ArchiveRestore` 的恢复改为一次写入并下放 IO（§5 所述「零改动」已过时）。现行行为见 `../architecture.md` §3.2／§3.5／§6.4 |
 
 ## 1. 概述与需求映射
 

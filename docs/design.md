@@ -2,6 +2,7 @@
 
 > **⚠️ 历史文档（设计变更史）**：本文主体停留在 v1.0 架构，v1.1 数据完整性增强以附录形式追加，与当前实现存在已知偏差（如 SharedPreferences 实际名为 `appendo` 而非 `link_appending`）。
 > **当前架构请读 [architecture.md](./architecture.md)**（唯一权威的现状快照）。本文保留用于追溯设计决策的过程与理由，不再要求与现状一致。
+> **注（2026-11-27）**：下文若干接口已随架构评审批次一移除或更名，读到时按下列对应理解——`findEntryBounds` → `EntryParser.findEntrySpan`；`readAllForExternal()`、`count()`、`EntryParser.decideRecovery` 已删除（出口剥离现由 `EntryParser.formatForExport`／`stripIsolationMarkers` 承担）；`deleteEntry(timestamp)`、`updateEntry(timestamp, …)` 改为按 `EntryKey`（时间戳＋内容）寻址（specs 110），不再「按时间戳命中首条」。现行接口成员以 [architecture.md](./architecture.md) §4.1 为准。
 
 ## 修订记录
 
@@ -15,6 +16,7 @@
 | 2026-04-18 | Yiyue | 提取 MarkdownFileOperations 接口和工厂模式；实现归档恢复去重；自适应图标矢量图；项目统一命名为 Appendo |
 | 2026-07-20 | Yiyue | v1.1 数据完整性增强（v3.1，经三轮多角色评审 + 自查修订）：java.time 毫秒时间戳、正则集中化、零宽空格隔离+单一出口剥离、写入原子性(默认 fsync+rename / SAF .pending+.bak 软恢复+持锁)、EntryParser 收敛条目知识、ReadResult、appendEntry、测试金字塔 |
 | 2026-10-06 | Yiyue | v1.3.x 微文案与交互一致性设计（对应 specs 第 15 章需求 74~81，需求已经"评审→修订→三角色复核"闭环）：统一术语表落地方案、Microcopy 常量源、需求 75"次级动作先落盘"时序与 appendReturningTimestamp 竞态消除、测试与文档同步方案 |
+| 2026-11-27 | Yiyue + Claude | 文档清理：文首加指针注（批次一之后移除或更名的接口、条目改按 `EntryKey` 寻址）；正文不改 |
 
 ## 架构概述
 

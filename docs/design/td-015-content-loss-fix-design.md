@@ -3,6 +3,7 @@
 > 日期：2026-08-31
 > 状态：✅ 已确认并实现（v1.2.1，用户 2026-08-31 确认方案；T-d15c 落地，真机验证通过）
 > 关联：debt-tracker TD-015、architecture.md §3.1/§3.3/§8.1 K6、task-list.yaml T-d15b/T-d15c
+> 注（2026-11-27）：`readAllForExternal()` 已删除（无调用方，TD-085），§3 第 5 点里的出口剥离现由 `stripIsolationMarkers`（日历预填）与 parse 产物格式化承担；内容行本身长得像结构标记时的隔离与出口行为另见 `architecture.md` §3.3 与 `ExportFormatTest`
 
 ## 1. 问题
 

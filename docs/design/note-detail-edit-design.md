@@ -3,6 +3,7 @@
 > 日期: 2026-06-02
 > 状态: ✅ 已实现（v1.0.1，2026-06-03）
 > 与实现的偏差：本文所述 `MarkdownFileUpdateTest` 已随 v1.1 测试重构移除（updateEntry 行为由 `EntryParserTest` 覆盖）；条目定位算法已收敛进 `EntryParser.findEntryBounds`/`buildUpdatedLines`
+> 注（2026-11-27）：`EntryParser.findEntryBounds` 已由 `findEntrySpan` 取代——条目按 `timestamp|content`（`EntryKey`，specs 110）定位，不再「按时间戳命中首条」；本文的定位步骤与「时间戳不存在」失败分支已过时，现行寻址见 `../architecture.md` §3.2
 > 现状架构见 [../architecture.md](../architecture.md)（本文为历史设计记录）
 
 ---

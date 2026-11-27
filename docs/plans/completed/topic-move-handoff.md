@@ -1,5 +1,7 @@
 # 交接快照（v1.6.1 发布后 · 2026-11-24 · 可续接入口）
 
+> **已归档（2026-11-27 自 `active/` 移入 `completed/`）**：本快照的「续接入口」已被 `docs/plans/active/arch-review-handoff.md`（2026-11-25 架构评审）与 `docs/plans/active/data-integrity-plan.md`（批次一）取代。下方「遗留／待裁定」里仍有效的两项已转录到 `docs/plans/debt-tracker.md` 末节——用户数据裁定（两条真实笔记是否恢复）、真机降级腿清单；其余各项或已随批次一处理，或已过时。下文为 2026-11-24 当时的原文，未改。
+
 > **新会话续接方式**：判据唯一源＝`docs/test-cases.md`（v1.2.1）；债务＝`docs/plans/debt-tracker.md`；需求＝`docs/specs.md` 第 16 章；架构＝`docs/architecture.md`。无进行中批次——新工作从 debt-tracker 立项或用户新需求起步（SDLC 从阶段1）。
 >
 > **当前基线**：**v1.6.1（versionCode 14）已 push＋tag**（`5daf0a2` 后）；**270 JVM 全绿**；v1.6.1 质量批 N-1~N-8 全闭环＋F1 工作区标题行修复（specs 16.D 修订注一）＋C-1 恢复帧防崩＋F2 多选栏布局（详 `docs/plans/completed/v1.6.1-quality-plan.md` §4 与 `D:/tmp/appendo-v161-backup/evidence-log.md`）。发布口径：无 GitHub Release 页（用户裁定「无需 release」）。

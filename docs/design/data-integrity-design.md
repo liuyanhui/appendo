@@ -442,5 +442,7 @@ resolveShareContent(action: String?, text: String?, hasStream: Boolean): ShareCo
 | §4 测试设计 | `data/StorageConfigTest`（新）；`ui/StateSaversTest`（补） | 并入 `data/FileRepositoryStorageTest`（3 例）；另立 `ui/EntryKeySaverTest`（4 例） | 不为同一套内存 SharedPreferences 替身再建一个测试类 |
 | §4 测试设计 | 在既有 `FileBasedMarkdownFileTest`／`EntryParserTest` 里补 | 另立 `util/FileBasedMarkdownFileIntegrityTest`（15 例）与 `util/EntryParserIntegrityTest`（13 例） | 本批新增用例独立成类，原测试类只做随 API 变更的修改 |
 | §5 TD-067③ 行 | 「迁移读改写跨锁的窗口为毫秒级……维持现状」 | 读与写已并入同一次持锁；「每次进入主界面重跑」维持 | 顺手可修，无副作用 |
+| §3.5 写入协议 | 「写主文件（尽力 fsync）」；三态的说法没写前提 | 落码与设计一致（`sync` 失败被忽略）。2026-11-27 文档清理时补记前提与残余 | 三态论证默认第 3 步主文档已落盘。`sync` 不生效的 provider（经管道或代理描述符承接写入）上，标记删除后断电，主文档可能停在旧内容或半写状态，且没有标记可回滚；进程被杀不受影响。登记 TD-093，`background/saf-poc-spike.md` 补问 |
+| §6 第 3 点 | 目录说明 `CLAUDE.md` 的随动更新，收尾时单独请示 | 2026-11-27 经用户同意后重写主包、util、data、ui、test 五份；根 `CLAUDE.md` 未动 | — |
 
 各 TC-ID 与测试类的对应见 `docs/test-cases.md` v1.3 §8d；执行台账见计划 §5。

@@ -1,6 +1,6 @@
 # Appendo - 项目计划
 
-> **过期文档（2026-11-24 标注）**：本文为 2026-04 首版脚手架时代的里程碑计划，M1~M6 已全部完成，此后再未更新。后续批次计划走 `docs/plans/active/`（进行中）→ `completed/`（归档）机制，债务见 `debt-tracker.md`，交接快照见 `active/topic-move-handoff.md`。本文仅作首版历史记录保留。
+> **已归档（2026-11-27 自 `docs/plans/` 根移入 `completed/`，原文件名 `PLANS.md`）**：本文为 2026-04 首版脚手架时代的里程碑计划，M1~M6 已于 2026-04-18 全部完成，此后再未更新，仅作首版历史记录保留。现行计划机制：`docs/plans/active/`（进行中）→ `completed/`（归档），债务见 `docs/plans/debt-tracker.md`。
 
 ## 修订记录
 
