@@ -1,6 +1,6 @@
 # 数据完整性修缮设计（架构评审落地·批次一）
 
-> **状态**：评审修订稿（2026-11-26）——子评审 10 项发现全部采纳，据此修订；按用户委托进入编码
+> **状态**：已实施（2026-11-27 编码完成；真机验收待执行，清单见计划 §3）——评审修订稿的十条修订已全部落码，设计所写与实际落地的出入见 §7。按用户委托进入编码
 > **归属**：2026-11-25 四角色架构设计评审的落地批次一。评审文档 `docs/plans/active/arch-review-handoff.md`（§4 落地顺序、§10 收敛表）；债务 `docs/plans/debt-tracker.md` TD-057~089；需求修订 `docs/specs.md` 第 17 章（108~112）。
 > **计划**：`docs/plans/active/data-integrity-plan.md`（与本设计同批制定）。
 > **代码基线**：v1.6.1 `4b82650`（下文行号均指该提交）。
@@ -9,6 +9,7 @@
 |---|---|---|
 | 2026-11-26 | Yiyue + Claude | 初稿（读码实证＋方案选型＋设计细节＋测试设计） |
 | 2026-11-26 | Yiyue + Claude | **评审修订**（单路子评审，10 项全部采纳，逐条经主评审员对照代码复核）：①SAF 写入协议补断电安全（`.bak` 先落盘、标记记备份字节数、回滚前核对）②接口签名改 key 改为「先加重载、后删旧版」，保证每个提交可编译 ③归档事务增「源读失败」并反馈「读取失败」④追加失败重弹回到 specs 108(c)(ii) 字面（含「添加到日历」路径），层叠方式定为收起输入框 ⑤切换时旧文件恢复件消费不了不中止切换 ⑥⑦⑧⑨MainScreen 漏列的三处（「打开文件」与移入映射的配置读点、失效时退出多选并关闭移入流程、刷新前建文件）补入 ⑩完全重复条目删除时确认框注明条数 |
+| 2026-11-27 | Yiyue + Claude | **编码完成，追加 §7 实施记录**（不改前文）：设计所写与实际落地的九处出入，以代码为准；状态改「已实施，真机验收待执行」 |
 
 **权威输入**：specs 第 17 章（需求）＞ `debt-tracker.md` TD-057~089（缺陷事实）＞ `docs/architecture.md` §3/§4（现状）＞ `docs/test-cases.md` v1.2.2（判据）＞ `CODINGRULES.md`（编码纪律）。
 
@@ -423,3 +424,23 @@ resolveShareContent(action: String?, text: String?, hasStream: Boolean): ShareCo
 1. **失效面板上是否放「回退默认」**（3.8）。放了：关掉对话框后仍能一步回退，不必重启应用；代价是面板上多一个会清配置的按钮，误触后可经菜单「自定义目录→打开已有文件」选回。不放：面板只有「重新选择文件」，回退默认只在对话框出现时可选。本设计选择放。
 2. **TD-088② 不做**（§5 首行）。如要收窄，需要真机验证「打开文件」。
 3. 目录说明 `CLAUDE.md` 的随动更新，收尾时单独请示。
+
+---
+
+## 7. 实施记录（2026-11-27 追加；不改前文）
+
+编码在分支 `batch1-data-integrity` 完成：JVM 270 → 366（0 失败 0 跳过），`assembleDebug` 与 `assembleQa` 成功，真机验收未执行。与上文设计的出入如下——均已落码，以代码为准：
+
+| 处 | 设计所写 | 实际落地 | 原因 |
+|---|---|---|---|
+| §3.5 恢复判定 | 「`.bak` 为空 → 删 `.pending` → NONE」无条件 | 只对**旧版标记**（未记字节数）且备份为空时清标记；标记记了 0 字节且与备份相符的，照常回滚到空白 | 核对过的空备份是可信的写前状态，回滚才是如实；旧版空备份不可信，而它对应的写前状态本就是空文档，主文件不比它差 |
+| §3.8 `refreshEntryCount` | 切换后无条件 `initHeader()` → 刷新 | 另加 `fileSwitched` 参数：切换数据文件或回退默认后的首次刷新不走 `RefreshGuard` 的「空白跳过」 | 补文件头也可能写不进（文档空且 provider 拒写）；此时界面上的列表属于上一个文件，不能留着 |
+| §3.12 Activity | `FileOnly` → 不触碰任何文件；重建实例直接 `finish()` | 没有可追加的正文时（无效、超长、仅文件）一律不碰文件与配置；回执与收尾经主线程 Handler 投递 | 此前无效分享也会走「判定失效就清配置回退默认」而回执只字不提；重建时 `lifecycleScope` 已取消，沿用 `withContext` 会丢回执 |
+| §3.12 读 Intent | —（计划侧曾记 `hasParcelableExtra`） | `extras?.containsKey(EXTRA_STREAM)`，且只在正文不可读时才探 `EXTRA_STREAM` | `Intent` 上没有公开的 `hasParcelableExtra`；正文可读时不碰可能读不了的附件对象 |
+| §3.2 | — | 删除 `EntryParser.decideRecovery`／`RecoveryAction` 及其 3 个用例 | 软恢复判定整体落在 `SafMarkdownFile.ensureConsistent` 之后，这个纯函数已无生产调用方，只剩测它自己的用例 |
+| §3.11 | `copyContent`／`shareContent` 改 `readAllWithStatus()` | 另加三处：追加前的重复计数、分享回执的重复计数、迁移的读取 | `architecture.md` §4.4 纪律——存储层以外不直接用 `readAll()` |
+| §4 测试设计 | `data/StorageConfigTest`（新）；`ui/StateSaversTest`（补） | 并入 `data/FileRepositoryStorageTest`（3 例）；另立 `ui/EntryKeySaverTest`（4 例） | 不为同一套内存 SharedPreferences 替身再建一个测试类 |
+| §4 测试设计 | 在既有 `FileBasedMarkdownFileTest`／`EntryParserTest` 里补 | 另立 `util/FileBasedMarkdownFileIntegrityTest`（15 例）与 `util/EntryParserIntegrityTest`（13 例） | 本批新增用例独立成类，原测试类只做随 API 变更的修改 |
+| §5 TD-067③ 行 | 「迁移读改写跨锁的窗口为毫秒级……维持现状」 | 读与写已并入同一次持锁；「每次进入主界面重跑」维持 | 顺手可修，无副作用 |
+
+各 TC-ID 与测试类的对应见 `docs/test-cases.md` v1.3 §8d；执行台账见计划 §5。

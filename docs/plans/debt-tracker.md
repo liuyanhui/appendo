@@ -240,3 +240,55 @@ TD-010 ~ TD-015 全部修复并随 v1.2.1 发布（详见 CHANGELOG 1.2.1、`tas
 - **TD-053 关联**：其触发条件（第三 Move 消费方出现）经 TD-065 的用户裁定提前为现在执行。
 - **TD-006 关联**：阻塞前提（需 FileProvider）在 v1.6.1 已不成立；SAF 的 JVM 测试路径改经 TD-057／TD-066 的 I/O 缝方案重估。
 - **TD-008 关联**：维持现状；工程师补工作区批删一处（`ui/TopicWorkspaceScreen.kt:215`），恢复路径随 TD-059 下放 IO。
+
+---
+
+## 架构评审批次一（数据完整性修缮）— 结项登记（2026-11-27）
+
+> 编码完成于分支 `batch1-data-integrity`：JVM 366 / 0 失败 / 0 跳过，`assembleDebug` 与 `assembleQa` 成功。设计与计划见 `docs/design/data-integrity-design.md`、`docs/plans/active/data-integrity-plan.md`。**真机验收尚未执行**——下表的「已修复」指代码落地＋JVM 覆盖，真机项的台账在计划 §3／§5。上文各条原文不改，状态以本节为准。
+
+**已修复（代码落地＋JVM 覆盖）**
+
+| TD | 落地 | 提交 |
+|---|---|---|
+| TD-057 | 回写失败不再报成功：恢复不了时标记保留、读按失败上报、写入中止、`.bak` 不被半写内容污染。全类改经 I/O 缝（`SafDocumentIo`），可在 JVM 上测 | 7a1903c |
+| TD-058 | `SafMarkdownFile.releaseRecoveryFiles()` 先消费 `.pending`，恢复不了不删；`clearFileUri`／`saveFileUri` 改调它，消费不了也不中止切换 | 7a1903c、a04b1b0 |
+| TD-059 | 接口新增 `appendMissingEntries`（单次持锁：一次读、按 key 去重、一次写，全有或全无）；`restoreFromFile` 在 IO 线程调用，按实追加数出 toast。「已追加 k/N」字面因全有或全无而不再需要 | 7a1903c、0a2541b |
+| TD-060 | 主界面不再自动回退：失效态＋对话框，由用户选出口（specs 108） | ebd5353 |
+| TD-061 | 「重选文件」改 `OpenDocument` 契约。真机定向验证（TC-110、TC-111④）待执行 | ebd5353 |
+| TD-062 | 单条编辑／删除按 `EntryKey` 寻址（specs 110）；按 key 未命中＝失败，不降级 | 535a936、09a9baa |
+| TD-067 | ① 恢复随 TD-059 下放；② 归档并清空改 `util.ArchiveTransaction` 单次持锁，生产编排有 JVM 测试；③ 迁移的读与写并入同一次持锁——「每次进入主界面重跑」维持（以当前文件是否需要为准；一次性旗标会让之后换入的旧格式文件失去迁移） | 0a2541b、ebd5353 |
+| TD-068 | 出口干净度字符级检查落地（`ExportFormatTest`）；本批门禁逐条落 TC-ID 与证据（计划 §5）。历史批次的执行记录不追补 | fbd0c12 |
+| TD-069 | `qa` 构建类型（包名 `.qa` 后缀、应用名「Appendo QA」）。装机冒烟 TC-120 待执行 | 65bb61e |
+| TD-070 | `EntryDeletionIntegrationTest` 重写为直调生产 `deleteEntry` | 09a9baa |
+| TD-071 | 首启引导首句按 specs 111 | ebd5353 |
+| TD-072 | 主界面不缓存存储模式：`storageConfig()`／`openCurrentDocument` 取用点；分享回退后读成功即解除失效态、不弹框 | a04b1b0、ebd5353 |
+| TD-073 | 导航接收侧去掉二次解码 | fd8533b |
+| TD-074 | 临时件改 `<名>.tmp_<n>.tmp`，清理改精确匹配 | 7a1903c |
+| TD-075 | 复制／分享／归档／列表刷新／重复计数／迁移读取一律 `readAllWithStatus`；读失败反馈「读取失败」或进失效态 | 0a2541b、ebd5353、5e41560 |
+| TD-076 | `initHeader` 失败返 false、启动路径不再抛出；建临时件已在内部 try | 7a1903c、ebd5353 |
+| TD-077 | 时区每次写入时读取；时钟回拨后的接续登记为已知约束（specs 112、README） | 535a936 |
+| TD-078 | `savedInstanceState` 非空即收尾，不重复追加；回执经主线程 Handler 投递，重建不丢 | f32e9ea |
+| TD-079 | 读 Intent 兜异常，按「未找到可追加的内容」处置 | f32e9ea |
+| TD-080 | `saveFileUri` 先校验后提交（`switchFileGuarded`），失败回滚授权并提示 | a04b1b0 |
+| TD-081 | 仅文件分享不接收（specs 109） | f32e9ea |
+| TD-085 | 删 `readAllForExternal`、`count()`、时间戳版重载、`findEntryBounds`／`buildDeletedLines`、`decideRecovery`；主源码树的死 import 清零 | 09a9baa、ebd5353、fd8533b、15b0468 |
+| TD-088① | `ISOLATION_MARKER` 写成 Kotlin 转义 | 535a936 |
+| TD-089 | 文档与注释漂移：`architecture.md`、README、CHANGELOG、test-cases、源码注释已随批修订；specs 需求 11 加就地注；**包级 `CLAUDE.md`（根／util／data／ui／test）未改**——按项目规则须经用户同意，待请示 | 本节所在提交 |
+
+**部分落地**
+
+- **TD-063「当前文档」无唯一归属**：批次一顺带落了轻方案的取用点（`data/StorageConfig.kt` 的 `storageConfig()` 与 `openCurrentDocument`），删掉主界面三个 `remember` 与工作区快照。「写后通知补 mtime」与 `executeMove` 并入 `MoveFlow` 留批次二。
+- **TD-066 存储双实现的接口与骨架问题**：SAF 的 I/O 缝是模板方法的第一块砖，`SafMarkdownFile` 已可在 JVM 上测；接口默认方法、`existsCheckDefinitive`、分享入口绕过工厂、事务靶判具体类、`FileBasedMarkdownFile` 未用的 `context` 参数均未动。
+
+**评估后不做**
+
+- **TD-088② FileProvider 路径收窄到 `Appendo.md`**：`<paths>` 的 `path` 语义是目录，把单个文件当根会生成 `…/<文件名>/` 形态的 URI、失去文件名段；而暴露面本身很小（provider 不导出、只对显式授予的单个 URI 放行、无前缀授权）。理由记在 `architecture.md` §8.3 与设计 §5。
+
+**未动（不在批次一范围）**：TD-064、TD-065（批次二）；TD-082、TD-083、TD-086、TD-087；TD-084（跨平台注入点应落在 I/O 缝上，随批次二）。
+
+**新登记**
+
+- **TD-090 恢复件文件名的哈希碰撞未防护**（批次一设计评审发现）：`.bak`／`.pending` 按 `uri.hashCode()` 命名，两个不同 URI 同哈希且其一留有未消费恢复件时，恢复件互串（概率约 10⁻⁹ 量级）。修法方向：文件名改用 URI 的完整摘要（如 SHA-256 前 16 位），升级时清理旧名恢复件。优先级：低。随批次二存储重构处理。
+- **TD-091 SAF 软恢复不具备断电安全**（批次一设计评审发现；**已修**，残余如下）：此前 `.bak` 不 fsync、不记字节数，断电可能留下「标记在、备份没落盘」，下次启动把空或半截备份盖回主文件。现按「备份落盘 → 带字节数的标记落盘 → 写主文件 → 删标记」写入，回滚前核对字节数（提交 7a1903c）。残余：① 断电与内核崩溃无法实测，正确性靠状态论证（`architecture.md` §4.2）与 `SafMarkdownFileTest`；② 目录项落盘失败（`Os.fsync` 报错被忽略）时仍有「标记没留住、主文件写到一半」的窗口，没有更底层的手段；③ 恢复不了的失效态不自愈。优先级：低（已知边界，README 已声明）。
+- **TD-092 旧版本残留的 `.tmp_<随机>.md` 孤儿临时件不按新规则清理**：新命名是 `.tmp_<n>.tmp`；旧形态恰是合法主题名的形态（如 `X.md.tmp`），不能按前缀清。仅升级前发生过写中断才存在，用户可手动删。优先级：低。
