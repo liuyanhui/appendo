@@ -205,6 +205,8 @@ fun MainScreen(
      *   空白内容如实呈现，不走刷新守卫的「空白跳过」——那条规则是为同一个文件的疑似异常读取设的
      */
     fun refreshEntryCount(fileSwitched: Boolean = false) {
+        // 判定输入在主线程取好：此前是否已处于失效态决定这次读不到要不要弹框
+        val failedBefore = accessFailed
         coroutineScope.launch {
             try {
                 // 文件 I/O＋解析下放 Dispatchers.IO（2 秒轮询路径也走这里）
@@ -216,7 +218,7 @@ fun MainScreen(
                         mdFile.initHeader()
                     }
                     val result = mdFile.readAllWithStatus()
-                    val verdict = evaluateStorageAccess(config.useSaf, result.failed, accessFailed)
+                    val verdict = evaluateStorageAccess(config.useSaf, result.failed, failedBefore)
                     if (verdict !is StorageAccess.Readable) {
                         Triple(verdict, null, false)
                     } else {
