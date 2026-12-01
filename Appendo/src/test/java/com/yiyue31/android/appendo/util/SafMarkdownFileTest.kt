@@ -415,4 +415,77 @@ class SafMarkdownFileTest {
         assertFalse(handle.initHeader())
         assertFalse(handle.exists())
     }
+
+    // ==================== TD-095：回滚提示不依赖「哪次读完成了回滚」 ====================
+
+    /** 进程内标志跨用例共享：每个用例从干净状态开始、结束也清掉。 */
+    private fun clearNotice() {
+        ReadResult("", recovered = false).takeRecoveryNotice()
+    }
+
+    @Test
+    fun notice_rollbackDoneByThisRead_reportsOnce() {
+        clearNotice()
+        simulateInterruptedWrite()
+
+        assertTrue("本次读完成了回滚", md().readAllWithStatus().takeRecoveryNotice())
+        assertFalse("一次回滚只提示一次", md().readAllWithStatus().takeRecoveryNotice())
+    }
+
+    @Test
+    fun notice_rollbackDoneByAnotherRead_nextRefreshStillReportsIt() {
+        // 真机缺陷（TD-095）：启动期列表刷新与旧数据迁移并发读数据文件，迁移先持锁完成了回滚——它不看这个标志，
+        // 之后的列表刷新读到的 recovered=false，提示就此丢失（真机 18 次里丢了 14 次）
+        clearNotice()
+        simulateInterruptedWrite()
+
+        val otherRead = md().readAllWithStatus() // 另一次读：完成回滚，结果没人拿去提示
+        assertTrue(otherRead.recovered)
+
+        val refresh = md().readAllWithStatus()
+        assertFalse("回滚不是这次读做的", refresh.recovered)
+        assertTrue("提示仍在，由这次刷新带走", refresh.takeRecoveryNotice())
+        assertFalse(md().readAllWithStatus().takeRecoveryNotice())
+    }
+
+    @Test
+    fun notice_rollbackOnWritePath_nextRefreshReportsIt() {
+        // 写路径读前也会回滚（readMainForWrite）：这次写没人提示，下一次刷新同样要提示
+        clearNotice()
+        simulateInterruptedWrite()
+
+        assertTrue(md().append("丙"))
+
+        val refresh = md().readAllWithStatus()
+        assertFalse(refresh.recovered)
+        assertTrue(refresh.takeRecoveryNotice())
+        assertFalse(md().readAllWithStatus().takeRecoveryNotice())
+    }
+
+    @Test
+    fun notice_noRollback_noNotice() {
+        clearNotice()
+        io.text = goodContent
+
+        assertFalse(md().readAllWithStatus().takeRecoveryNotice())
+        assertFalse(md().append("丙").let { md().readAllWithStatus().takeRecoveryNotice() })
+    }
+
+    @Test
+    fun notice_refusedOrFailedRollback_notReportedAsRecovered() {
+        // 恢复不了（备份与标记所记字节数不符／回写失败）：读按失败上报，不得留下「已回滚」的提示
+        clearNotice()
+        simulateInterruptedWrite()
+        pendingFile.writeText("1")
+        assertTrue(md().readAllWithStatus().failed)
+        assertFalse("拒绝回滚不记提示", ReadResult("", recovered = false).takeRecoveryNotice())
+
+        clearNotice()
+        simulateInterruptedWrite()
+        io.writable = false
+        assertTrue(md().readAllWithStatus().failed)
+        io.writable = true
+        assertFalse("回写失败不记提示", ReadResult("", recovered = false).takeRecoveryNotice())
+        assertTrue("这次才真的回滚", md().readAllWithStatus().takeRecoveryNotice())
+    }
 }

@@ -83,6 +83,7 @@ import com.yiyue31.android.appendo.util.MarkdownFileOperations
 import com.yiyue31.android.appendo.util.MoveResult
 import com.yiyue31.android.appendo.util.RefreshGuard
 import com.yiyue31.android.appendo.util.TopicMoveTransaction
+import com.yiyue31.android.appendo.util.takeRecoveryNotice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -227,7 +228,9 @@ fun MainScreen(
                         // 跳过刷新与对账（疑似异常读取）；header-only 合法空 → 放行（防删至 0 条 UI 滞留）
                         val skipped = !fileSwitched &&
                             RefreshGuard.shouldSkipRefresh(false, result.content, parsed.size, entries.size)
-                        Triple(verdict, if (skipped) null else parsed, result.recovered)
+                        // 回滚提示经 takeRecoveryNotice 取：回滚可能由另一次读完成（启动期与旧数据迁移并发读），
+                        // 只看本次读的 recovered 会丢提示（TD-095）
+                        Triple(verdict, if (skipped) null else parsed, result.takeRecoveryNotice())
                     }
                 }
                 when (access) {

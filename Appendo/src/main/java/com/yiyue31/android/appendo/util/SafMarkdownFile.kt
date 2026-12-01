@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * SAF 存储实现（v1.1 全面升级；架构评审批次一重写软恢复，TD-057/058）。
@@ -96,6 +97,9 @@ class SafMarkdownFile internal constructor(
      *
      * 字节数核对挡住「标记在、备份没落盘」——此时回写等于把空或半截的备份盖到主文件上。旧版本写 `.bak`
      * 不落盘，留下的空备份同样不可信；而空备份对应的写前状态本就是空文档，主文件至少不比它差，不回滚。
+     *
+     * 回滚完成时另记一笔「有回滚没告知」（[unreportedRecovery]，TD-095）：读到 [Recovery.RECOVERED] 的这次读
+     * 不一定是列表刷新（启动期与旧数据迁移并发读，谁先持锁不确定），提示改由刷新经 [takeRecoveryNotice] 取走。
      */
     private fun ensureConsistent(): Recovery {
         if (!pendingFile.exists()) return Recovery.NONE
@@ -120,6 +124,7 @@ class SafMarkdownFile internal constructor(
         }
         pendingFile.delete()
         syncDirectory(recoveryDir)
+        unreportedRecovery.set(true)
         return Recovery.RECOVERED
     }
 
@@ -272,4 +277,28 @@ class SafMarkdownFile internal constructor(
             out.fd.sync()
         }
     }
+}
+
+/**
+ * 进程内：「有一次回滚已经完成、还没被列表刷新带走提示」（TD-095）。
+ *
+ * 回滚由哪次读完成不确定——启动期列表刷新与旧数据隔离迁移并发读同一个数据文件，先持锁的那个做回滚，
+ * 而只有列表刷新会提示。此前提示只挂在「这次读自己的 `recovered`」上，迁移先读到时就丢了
+ * （真机 18 次回滚丢了 14 次提示）。所以回滚完成时只在这里记一笔，由之后读到它的刷新经
+ * [takeRecoveryNotice] 取走。不落盘：冷启动的回滚会在那次启动的第一次刷新里被读到。
+ *
+ * 按进程记、不分数据文件：切换文件或回退默认时由 [SafMarkdownFile.releaseRecoveryFiles] 完成的回滚，
+ * 提示落在切换后的那次刷新上——确有一次回滚没被带走，照提示（提示语本就不点名文件）。
+ */
+private val unreportedRecovery = AtomicBoolean(false)
+
+/**
+ * 列表刷新用：这次读要不要提示「检测到上次异常退出，已从备份恢复」（specs 46）。
+ *
+ * 本次读完成了回滚（[ReadResult.recovered]），或此前有一次回滚还没被任何刷新带走（[unreportedRecovery]，
+ * TD-095）。取到即清——一次回滚只提示一次。默认文件模式恒为 false。
+ */
+internal fun ReadResult.takeRecoveryNotice(): Boolean {
+    val pending = unreportedRecovery.getAndSet(false)
+    return recovered || pending
 }
