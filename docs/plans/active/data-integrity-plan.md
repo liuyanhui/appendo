@@ -7,6 +7,7 @@
 > | 2026-11-26 | Yiyue + Claude | **评审修订后执行启动**：单路子评审 10 项全部采纳（设计修订记录同日第二条）。计划侧改动：D-03 改为「只加重载不删旧版」，删旧版并入 D-07，保证每个提交可编译；D-04 增写入协议（断电安全）；D-06 增「源读失败」；D-08 按修订后的触发点与层叠方式 |
 > | 2026-11-27 | Yiyue + Claude | **编码与文档随动完成**（§4、§5 已填）：D-01~D-12 落码并提交，JVM 366 / 0 / 0；真机验收（D-13）未执行。两处偏离原计划：评审交接文档未归档（批次二仍以它为输入，留 `active/` 并加进度注）；D-12 之外顺带删了已无调用方的 `EntryParser.decideRecovery` |
 > | 2026-11-27 | Yiyue + Claude | **文档清理**（用户指示「先更新相关文档，清理过期文档和内容。最后再真机验收」）：包级 `CLAUDE.md` 重写、两份过期计划归档、历史设计文档加修订指针、specs 两条就地注转正、TD-093 新登记——见 §4 同日第二条。真机验收（D-13）仍待设备 |
+> | 2026-11-30 | Yiyue + Claude | **真机验收（D-13）执行完毕**（11-27、11-30 两天，RMX3560／qa 包）：批次门槛四条按主通道全部满足；真机腿执行到本机可构造的全部，例外与不可构造项如实记在 §4／§5。新登记 TD-094（「移入主题」目标列表经重建后为空）、TD-095（软恢复提示在冷启动时可能丢失）、TD-096（主题归档文案设计／实现／用例三处不一致），**均未修，待用户裁定是否并入本批次**；设备通道备忘（run-as 读不了外部目录、adb backup、系统选择器走法）记入 §4 |
 
 > **_resume_**：新会话读本文件＋`docs/design/data-integrity-design.md` 即可续接。判据唯一源＝`docs/test-cases.md`；债务＝`docs/plans/debt-tracker.md`；需求修订＝`docs/specs.md` 第 17 章。工作分支 `batch1-data-integrity`。
 
@@ -97,40 +98,55 @@
   JVM 用例 270 → 366（净增 96：新增 9 个测试类共 92 例，`ExportFormatTest` 增 5 例，`EntryDeletionIntegrationTest` 与 `ArchiveRestoreDeduplicationTest` 重写为直调生产路径，删 3 例死函数用例）。实施与设计的出入见设计 §7。
 - **2026-11-27 文档随动**：`architecture.md`（§1~§4、§6~§12）、README、CHANGELOG（未发布段）、`test-cases.md` v1.3（11x 段 TC-110~126＋随动改写）、`debt-tracker.md` 结项登记（TD-057~089 状态、新登记 TD-090~092）、`specs.md` 两条就地注（需求 7、11——待用户确认）、设计 §7、本计划 §4/§5。
 - **偏离原计划**：① 评审交接文档 `arch-review-handoff.md` **未归档**——批次二（TD-063~066）尚未立项，仍是它的输入；已加进度注，留 `active/`。② 设计 §5 的「不做」项未做（TD-088② FileProvider 收窄）。③ 新发现并顺手处理：`EntryParser.decideRecovery` 在软恢复重写后已无调用方（连同 3 个只测它自己的用例删除）。
-- **未完成**：D-13 真机验收（2026-11-26、27 均无设备连接）；包级 `CLAUDE.md` 随动待用户同意。
+- **未完成**：D-13 真机验收（2026-11-26、27 均无设备连接）——**已于 2026-11-27、11-30 执行，见本节末条**；包级 `CLAUDE.md` 随动待用户同意（已随下条文档清理了结）。
 - **2026-11-27 文档清理**（用户指示「先更新相关文档，清理过期文档和内容。最后再真机验收」）：① 包级 `CLAUDE.md` 五份按该指示重写（主包、util、data、ui、test；根 `CLAUDE.md` 未动）——上条「待用户同意」自此了结；② 归档两份计划：`docs/plans/PLANS.md` → `completed/initial-scaffold-milestones-plan.md`，`active/topic-move-handoff.md` → `completed/topic-move-handoff.md`（其待办转入 debt-tracker）；③ 历史设计文档加修订指针或注（`design.md`、`topic-move`、`workspace-completion`、`note-detail-edit`、`export-format`、`td-015`、`td-051` 七份），`background/saf-poc-spike.md` 的代码描述按现行实现更新；④ specs 需求 7、11 两条就地注按该指示转正；⑤ `debt-tracker.md` 存量条目复核表；⑥ 源码过期注释修正（`TopicMoveDialogs.kt`、`Microcopy.kt`、`MainScreen.kt`）；⑦ README 构建要求与主包 README 随动。清理中登记 TD-093（SAF 写入协议断电安全的前提未验证：只补文档，不改代码）。
+- **2026-11-27、11-30 真机验收（D-13）**：设备 RMX3560（Android 14，`14.0.0.932(CN01)`），全程用 qa 包；被测包＝2026-11-27 09:26 构建的 `Appendo-qa.apk`（含 `1e49faf`；其后触及源码的提交只有 `e54fbc0` 的纯注释改动，功能与 HEAD 相同）。证据在开发机 `D:/tmp/qa/out/evidence-log.md`（约 500 条，每条带时间；含脚本自身出错后的订正条），截图与备份件同目录；驱动脚本在 `D:/tmp/qa/`。结果：
+  - **通过**：TC-001~009、012（冷启动腿）、014、020~022、044、050~057（055 已作废重写后的字面）、090、090b、093、093b、094、097、098、099b、099c、100~102（TC-102 的确认步两宿主都过；目标选择步经重建后对话框与流程步都在，但目标列表是空的——TD-094）、104（主界面与工作区的进程死亡腿）、105、110（界面腿①~⑤＋对话框「重选文件」「回退默认」两个出口）、111（③④⑤）、114（正常路径）、116（④⑤⑥）、117（双宿主，逐字节比对）、119、120（含日常包数据前后比对）、123、124、125。
+  - **部分通过**：TC-013（真机增强腿）——回滚 18/18 次把主文件恢复到写前字节（含主文件被截成 0 字节的情形）；「已从备份恢复」提示 18 次只出现 4 次 → TD-095。
+  - **本机不可构造，未执行**：TC-103（输入框是模态框，叠不出「输入框＋删除确认框」）；TC-104 的「不保留活动」腿（`always_finish_activities` 被 ROM 拒改，Activity 重建由 TC-100~102 覆盖）；TC-111①（共享存储经 FUSE 忽略 `chmod`，造不出只读文档；本机没有只读的文档提供器）；TC-116⑦（畸形 Intent 只能靠 JVM）；TC-110 的「撤销授权」触发（同包 `adb install -r` 后授权仍在）；TC-126 的真机增强腿。
+  - **新发现**（均未修，登记在 `debt-tracker.md` 文末）：TD-094、TD-095、TD-096。
+  - **复现的既有观察项**（不新增登记）：编辑文件末条会裁掉它的尾部空行与分隔线、删除靠后的条目会留双 `---` 尾——v1.6.1 的 F1 观察项／TD-002，写侧算法与 main 逐字节相同，解析不受影响。
+  - **设备通道备忘**（下次真机验收直接用）：
+    - `run-as` 读不了外部私有目录（`Android/data/<pkg>/files`：Permission denied），test-cases §0.2 与 architecture §12 原先的读法在这台 ROM 上不可用（两处已加注）；默认文件、主题文档、归档件的字节级证据改走 `adb backup -noapk -f <文件> <qa 包名>`（qa 包 debuggable；系统确认框自动点「备份我的数据」；约 20 秒；备份后应用进程被杀）。`run-as` 对内部目录（`files/`、`shared_prefs/`）仍可读写。`pm clear` 被 ROM 拒，清数据只能卸载重装。
+    - 自定义目录测试文件用 `adb push` 放到 `/sdcard/Download/appendo-qa/`；系统选择器里**不能走「下载」根**（只列下载表里的文件，推上去的文件进去是「无任何文件」），要走抽屉里的内部存储根，再用选择器搜索目录名直达。「最近」根里会列出用户自己的近期文档（含日常包的数据文件），不要在那里点选。
+    - 文件移走＝进入失效态，移回＝恢复访问；失效对话框里才有「回退默认」，菜单里没有。
+    - 写入窗口内中断的配方：同 uid 的看门狗（`run-as <qa 包> sh -c '…'`）在应用数据目录轮询 `.pending`，一有内容就 `kill -9`；大文件（约 6MB）能把窗口拉长到十几毫秒。这台 ROM **不会**在前台进程被杀后自动重拉应用。
+    - 进程死亡用 `run-as <qa 包> kill -9 <pid>` 可行（此前记录的「被 ROM 拒」指的是 `am kill`）；杀之前先按 HOME——系统只在 Activity 停下时保存状态，前台直接杀掉后重拉没有已保存状态。
+    - 拉起应用用 `am start -W`，不要用 `monkey`；toast 证据仍以 logcat 的 `APPENDO_TOAST` 为准，主缓冲区轮转很快，读取标记要打在动作之前；`content read --uri` 读出的字节流不是文件原文，核对文件用 `cat`／`sha256sum`。
 
 ## 5. 门禁台账（证据＝提交短哈希＋测试类或真机证据位置）
 
-> 状态口径（2026-11-27）：JVM 主通道随套件全绿即「通过」；真机腿一律**未执行**。本批新增 P0 的门禁因此只走完 JVM 一半，**批次门槛尚未满足**。
+> 状态口径（2026-11-30）：JVM 主通道随套件全绿即「通过」；真机腿以 2026-11-27、11-30 两天的执行为准，「不可构造」如实标注、不计未执行。真机证据位置＝开发机 `D:/tmp/qa/out/evidence-log.md`（下表只写结论）。
 
 | TC-ID | 任务 | 通道 | 状态 | 证据 |
 |---|---|---|---|---|
-| TC-110 | D-04、D-05、D-08 | JVM 主＋真机 | JVM ✅ 通过／真机 ⛔ 未执行 | `StorageAccessDecisionTest`（5）、`FileRepositoryStorageTest` 的句柄随配置走 3 例；界面腿待真机 |
-| TC-111 | D-05、D-08 | JVM＋真机 | JVM ✅ 通过／真机 ⛔ 未执行 | `FileRepositorySwitchTest`（5）、`FileRepositoryStorageTest.saveFileUri_*`（3）；只读文件与重选同名文件待真机 |
+| TC-110 | D-04、D-05、D-08 | JVM 主＋真机 | JVM ✅／真机 ✅（11-30） | `StorageAccessDecisionTest`（5）、`FileRepositoryStorageTest` 的句柄随配置走 3 例；真机界面腿①~⑤ 全过（移走文件触发），失效对话框的「重选文件」「回退默认」两个出口各过一遍；「撤销授权」触发本机造不出（见 §4） |
+| TC-111 | D-05、D-08 | JVM＋真机 | JVM ✅／真机 ③④⑤ ✅、① 不可构造 | `FileRepositorySwitchTest`（5）、`FileRepositoryStorageTest.saveFileUri_*`（3）；真机 ③ 切换成功且文件字节不变、④ 重选同一文件逐字节不变、⑤ 回退默认后选回原文件；① 只读文档本机造不出（见 §4），由 JVM 覆盖 |
 | TC-112 | D-04 | JVM | ✅ 通过 | `SafMarkdownFileTest`（24，提交 `7a1903c`） |
 | TC-113 | D-04、D-05 | JVM | ✅ 通过 | `SafMarkdownFileTest.releaseRecoveryFiles_*`（3）、`FileRepositoryStorageTest.clearFileUri_keepsRecoveryFiles…`／`saveFileUri_oldRecoveryFiles…` |
-| TC-114 | D-03、D-04、D-06 | JVM 主＋真机增强 | JVM ✅ 通过／真机 ⛔ 未执行 | `ArchiveRestoreDeduplicationTest`（11）、`SafMarkdownFileTest.appendMissingEntries_*`（3）、`FileBasedMarkdownFileIntegrityTest.appendMissingEntries_*`（4） |
+| TC-114 | D-03、D-04、D-06 | JVM 主＋真机增强 | JVM ✅／真机 ✅（11-27，正常路径） | `ArchiveRestoreDeduplicationTest`（11）、`SafMarkdownFileTest.appendMissingEntries_*`（3）、`FileBasedMarkdownFileIntegrityTest.appendMissingEntries_*`（4）；真机：归档 5 条、已在当前文档 4 条 → toast「已追加 1 条（跳过 4 条已存在）」 |
 | TC-115 | D-06 | JVM | ✅ 通过 | `ArchiveTransactionTest`（10，提交 `0a2541b`） |
-| TC-116 | D-09 | JVM＋真机 | JVM ✅ 通过／真机 ⛔ 未执行 | `ShareIntakeTest`（7）；仅文件的真机腿待执行 |
-| TC-117 | D-02~D-04、D-07 | JVM 主＋真机增强 | JVM ✅ 通过／真机 ⛔ 未执行 | `FileBasedMarkdownFileIntegrityTest`（同时间戳与未命中 6 例）、`SafMarkdownFileTest.keyAddressing…`、`EntryParserIntegrityTest.findEntrySpan_*`（3）、`EntryDeletionIntegrationTest`（6）、`EntryKeySaverTest`（4） |
+| TC-116 | D-09 | JVM＋真机 | JVM ✅／真机 ④⑤⑥ ✅、⑦ 未执行 | `ShareIntakeTest`（7）；真机：仅文件 →「不支持接收文件，未追加」、文本＋文件以文本为准、非 SEND 动作不追加；⑦ 畸形 Intent 只能经 JVM 构造 |
+| TC-117 | D-02~D-04、D-07 | JVM 主＋真机增强 | JVM ✅／真机 ✅（11-27） | `FileBasedMarkdownFileIntegrityTest`（同时间戳与未命中 6 例）、`SafMarkdownFileTest.keyAddressing…`、`EntryParserIntegrityTest.findEntrySpan_*`（3）、`EntryDeletionIntegrationTest`（6）、`EntryKeySaverTest`（4）；真机：主界面与工作区各做一遍，所点那条生效、另一条与其余条目逐字节不变；完全相同的重复条目一并删除（11-30 在自定义目录文件上补做） |
 | TC-118 | D-02 | JVM | ✅ 通过 | `EntryParserIntegrityTest.timestampZone…`、`nextTimestamp_consecutiveAppendsWithinSameMillis_areUnique` |
-| TC-119 | D-08 | 真机 | ⛔ 未执行 | 字面在 `Microcopy.SETUP_GUIDE_LEAD`（提交 `ebd5353`） |
-| TC-120 | D-01 | 构建＋真机 | 构建 ✅／装机 ⛔ 未执行 | `assembleQa` 成功；`aapt2 dump badging` 核对包名、版本名与应用名（2026-11-26） |
+| TC-119 | D-08 | 真机 | ✅ 通过（11-27） | 首句字面在 `Microcopy.SETUP_GUIDE_LEAD`（提交 `ebd5353`）；真机首启引导逐字一致 |
+| TC-120 | D-01 | 构建＋真机 | 构建 ✅／装机 ✅（11-27）／日常包不变 ✅（11-30） | `assembleQa` 成功；`aapt2 dump badging` 核对包名、版本名与应用名（2026-11-26）；真机：`install -r` Success、两包并存、桌面「Appendo QA」、versionName `1.6.1-qa`；验收前后日常包内部文件与数据文件的大小、sha256、修改时间均不变 |
 | TC-121 | D-11 | JVM | ✅ 通过 | `ExportFormatTest`（11，其中字符级 5 例；提交 `fbd0c12`） |
 | TC-122 | D-03 | JVM | ✅ 通过 | `FileBasedMarkdownFileIntegrityTest.tempFile_*`（2）、`atomicWrite_cleansOwnOrphan_only…`；`FileBasedMarkdownFileTest` |
-| TC-123 | D-09 | 真机 | ⛔ 未执行 | 代码核对：`savedInstanceState` 非空即 `finish()`（提交 `f32e9ea`） |
-| TC-124 | D-06、D-08 | 真机 | JVM 段 ✅／真机 ⛔ 未执行 | `ArchiveTransactionTest.sourceReadFailed_neverArchivesNorClears`；复制／分享／打开文件三者待真机 |
-| TC-125 | D-10 | 真机 | ⛔ 未执行 | 代码核对：接收侧已去掉 `Uri.decode`（提交 `fd8533b`）；`NavDeepLink` 字节码核实只解码一次 |
-| TC-126 | D-03 | JVM 主＋真机增强 | JVM ✅ 通过／真机 ⛔ 未执行 | `FileBasedMarkdownFileIntegrityTest.initHeader_cannotCreateFile_returnsFalseInsteadOfThrowing` |
+| TC-123 | D-09 | 真机 | ✅ 通过（11-30） | 代码核对：`savedInstanceState` 非空即 `finish()`（提交 `f32e9ea`）；真机：分享后 0.05 秒切系统深色，events 日志确认接收 Activity 被重建，回执 toast 1 次，只追加 1 条 |
+| TC-124 | D-06、D-08 | JVM＋真机 | JVM 段 ✅／真机 ✅（11-30） | `ArchiveTransactionTest.sourceReadFailed_neverArchivesNorClears`；真机：失效态下复制全部／分享全部／归档／菜单「打开文件」四者均 toast「读取失败」，没开归档框、没拉起别的界面 |
+| TC-125 | D-10 | 真机 | ✅ 通过（11-27） | 代码核对：接收侧已去掉 `Uri.decode`（提交 `fd8533b`）；真机：名含 `%` 的主题可进工作区、名含 `%` 的归档可打开 |
+| TC-126 | D-03 | JVM 主＋真机增强 | JVM ✅／真机未执行（增强） | `FileBasedMarkdownFileIntegrityTest.initHeader_cannotCreateFile_returnsFalseInsteadOfThrowing`；真机腿需要不可写或已满的外部存储，本机造不出 |
 
 **批次门槛对照**
 
 | 门槛 | 状态 |
 |---|---|
 | 1. 全量 JVM 0 失败 0 错误，基线 270 之上只增不减 | ✅ 366 / 0 / 0（2026-11-27，提交 `1e49faf`，`--rerun-tasks` 从零重跑） |
-| 2. 本批新增 P0：TC-110、111、112、113、115、117、121 | JVM 主通道全部通过；TC-110／111／117 的真机腿未执行——**未满足** |
-| 3. 受影响面：TC-001、002、005、006、007、012、013、014、020、022、034、050、051、053、054、055、057、090、090b、093、097、099b、099c、100~105 | ⛔ 未执行（TC-034 已随 v1.6.0 退役，2026-11-27 登记，不计） |
-| 4. `assembleDebug` 与 `assembleQa` 成功；qa 包装机冷启冒烟（TC-120） | 构建 ✅（2026-11-26）；装机 ⛔ 未执行 |
+| 2. 本批新增 P0：TC-110、111、112、113、115、117、121 | ✅ 满足（2026-11-30）：主通道全部通过；真机腿 TC-110、117 全过，TC-111 的 ③④⑤ 过、① 本机不可构造 |
+| 3. 受影响面：TC-001、002、005、006、007、012、013、014、020、022、034、050、051、053、054、055、057、090、090b、093、097、099b、099c、100~105 | ✅ 满足（2026-11-30）：主通道全部通过，真机腿除 TC-103、TC-111① 之外全部执行；TC-013 的真机增强腿回滚通过、提示有缺陷（TD-095）；TC-034 已随 v1.6.0 退役，不计 |
+| 4. `assembleDebug` 与 `assembleQa` 成功；qa 包装机冷启冒烟（TC-120） | ✅ 满足：构建（2026-11-26）；装机冷启冒烟（2026-11-27） |
 
-**真机执行须知**：装 `Appendo/build/outputs/apk/qa/Appendo-qa.apk`；文件级断言用 `run-as com.yiyue31.android.appendo.qa`（配方见 test-cases §0.2）；toast 以 logcat 的 `APPENDO_TOAST` 为事实源（TD-024）。
+**门槛之外的待裁定项**（不挡门槛，但合并 main 前应给结论）：TD-094、TD-095、TD-096（见 `debt-tracker.md` 文末），以及此前待裁定的两条真实笔记是否回写。
+
+**真机执行须知**：装 `Appendo/build/outputs/apk/qa/Appendo-qa.apk`；设备通道见 §4 的「设备通道备忘」（RMX3560 上 `run-as` 读不了外部私有目录，字节级证据走 `adb backup`；一般配方见 test-cases §0.2）；toast 以 logcat 的 `APPENDO_TOAST` 为事实源（TD-024）。

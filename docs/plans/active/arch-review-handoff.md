@@ -12,6 +12,8 @@
 > 本文是工作交接件，不是需求/设计文档。评审结论尚未写入 debt-tracker / specs / test-cases，用户也尚未对 §4 的建议点头。
 
 > **进度注（2026-11-27 追加）**：批次一「数据完整性修缮」已编码完成——设计与计划见 `docs/design/data-integrity-design.md`、`docs/plans/active/data-integrity-plan.md`，分支 `batch1-data-integrity`，JVM 366 / 0 / 0，真机验收待执行；各债务条目的状态见 `docs/plans/debt-tracker.md` 末节「结项登记」。上文状态行里的「尚未写入 / 尚未点头」已不成立（2026-11-25 已登记、已裁定）。§1、§7、§8 是当时的工作指令，已执行完毕；§3~§5、§10 作为评审记录保留。批次二（TD-063~066「当前文档单点归属」）尚未启动，本文仍是它的输入，故暂留 `active/`，批次二立项时归档。
+>
+> **进度注（2026-11-30 追加）**：批次一真机验收已执行（2026-11-27、11-30，RMX3560／qa 包），逐例结论见 `docs/plans/active/data-integrity-plan.md` §5；上条「真机验收待执行」自此了结。验收新发现三条问题登记在 `docs/plans/debt-tracker.md` 文末（TD-094、TD-095、TD-096），均未修、待用户裁定是否并入批次一。
 
 ## 1. 新会话要做的事（按序）
 
