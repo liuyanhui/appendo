@@ -32,6 +32,7 @@
 | 2026-11-25 | Claude | 图表专业化（用户要求）：§1.1 分层图/§1.2 导航路由/§3.5 事务时序/§6.1 写入刷新四张 ASCII 图改 Mermaid（flowchart/sequenceDiagram，语义不变）；头部维护规则加图表渲染说明；design.md 与 design/ 的 ASCII 图属历史归档不动 |
 | 2026-11-26 | Claude | 架构评审批次一「数据完整性修缮」同步（设计 `design/data-integrity-design.md`）：§1.1/§1.2 句柄取用点与分享接收三则；§2 模块地图增 `SafDocumentIo`／`ArchiveTransaction`／`ShareIntake`／`StorageConfig`／`StorageAccess`／`StorageUnavailablePanel`；§3.2 寻址改 `EntryKey`、重复时间戳后果改写、单调策略两项修正；§3.5 恢复与归档改单次持锁、主题「左滑恢复」更正为改名；§4.1 取用点与主界面失效态、§4.2 SAF 写入协议与恢复判定重写、§4.4 补读失败消费方；§6.1/§6.3 线程与写点更正；§6.4 Saver 计数；§7 测试清单与发布形态；§8.2/§8.3 用户约束改写；§9 增五条决策；§10/§11/§12 随动 |
 | 2026-11-30 | Claude | 架构评审批次一真机验收回填：§8.1 K12 补「覆盖安装不清授权」实测注、新登记 TD-094／095／096；§8.2 SAF 软恢复条加开发者注（提示不可靠，TD-095；README 未改）；§12 状态列按 2026-11-27、11-30 两天的执行更新，补设备通道说明（RMX3560 上 `run-as` 读不了外部私有目录、改走 `adb backup`；写入窗口内中断的配方） |
+| 2026-12-01 | Claude | 架构评审批次一验收缺陷修复同步（TD-094／095／096）：§4.2 读路径「已恢复」一格与新增的「提示归属」段；§6.4「已知缺口」改为「不保存项的重载／重推导」；§7 用例数 366→382；§8.1 待办段、§8.2 开发者注、§11 清单两条、§12 三行随动（修复后的真机回归待补） |
 
 ---
 
@@ -376,10 +377,12 @@ sequenceDiagram
 | 有 `.pending`、无 `.bak` | 删标记 | 无需恢复 |
 | 标记记录的字节数 ≠ `.bak` 实际长度 | 不碰主文件，两件都保留 | **恢复不了** |
 | 旧版标记（未记字节数）且 `.bak` 为空 | 删标记 | 无需恢复（空备份对应的写前状态本就是空文档） |
-| 其余 | 用 `.bak` 回写主文件；成功后删标记并让目录项落盘 | 已恢复（`readAllWithStatus` 返回 `recovered=true`，主界面 toast 透明提示） |
+| 其余 | 用 `.bak` 回写主文件；成功后删标记并让目录项落盘 | 已恢复（本次读 `readAllWithStatus` 返回 `recovered=true`；界面提示经 `takeRecoveryNotice()` 取，见表下「提示归属」） |
 | 回写失败（典型：授权失效） | 标记必须留着——删掉等于承认半写内容 | **恢复不了** |
 
 **恢复不了**时主文件内容不可信：读按失败上报（界面进失效态，不显示内容）、写入一律中止、恢复件不删。它不会自愈——备份不可信时没有安全的自动出口，出口是失效态上的「重新选择文件／回退默认」，用户也可经文件管理器自行处置原文件。只在存储本身损坏、或断电恰好落在备份落盘中途时出现。
+
+**提示归属**（2026-12-01，TD-095）：回滚由哪次读完成不确定——启动期列表刷新与旧数据隔离迁移并发读同一个数据文件，写路径读前也会回滚。只看「本次读的 `recovered`」会丢提示（真机 18 次回滚只提示 4 次）。所以回滚完成时在进程内记一笔「有回滚没告知」，由之后的列表刷新经 `ReadResult.takeRecoveryNotice()` 取走并提示：本次读完成了回滚、或此前有一次没被带走 → 提示，取到即清（一次回滚只提示一次）。标志按进程记、不分数据文件，不落盘；拒绝回滚与回写失败不记提示。
 
 > 以上写入协议 2026-11-26 落地（此前 `.bak` 不 fsync、不记字节数：断电可能留下「标记在、备份没落盘」，下次读会把空备份盖到主文件上；回写失败会删标记，把半写内容固化）。断电安全无法实测，正确性靠上面的状态论证与 `SafMarkdownFileTest` 对各分支的覆盖；目录项落盘失败（`Os.fsync` 报错被忽略）时仍有极小窗口（debt-tracker TD-091）。 三态论证还有一个前提（2026-11-27 补记）：第 3 步主文档的写入已经落盘——`fd.sync()` 生效，或 provider 自行保证。本机存储类 provider 满足。`sync` 不生效的 provider（经管道或代理描述符承接写入）上，标记删除后断电，主文档可能停在旧内容或半写状态，且没有标记可回滚；进程被杀不受影响（写入中途被杀时标记还在，下次读回滚）。残余，登记 debt-tracker TD-093；provider 的实际行为待 `background/saf-poc-spike.md` 验证（TD-005）。
 
@@ -470,7 +473,7 @@ flowchart TD
 Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径上，**用户工作流状态经 `rememberSaveable` 保全**（此前 remember 级全丢——TD-051 债已偿）。设计权威＝`docs/design/td-051-state-hoisting-design.md`（定稿）。
 
 - **分立式接线**：各字段原位 `remember` → `rememberSaveable`；自定义 Saver 共**七枚**：`ui/StateSavers.kt` 六枚（`EntryKeySetSaver` 选中集——排序确定性编码＋200KB 容量守卫**确定性截断**、`NullableStringSaver` 字符串编码原语、`LinkEntrySaver`／`TopicDocumentSaver` 目标身份、`MoveFlowHolderSaver` 快照/恢复工厂、`NullableEntryKeySaver` 编辑草稿归属与待删除条目——2026-11-26 增，按 `EntryKey` 保全，同时间戳的两条不串）＋`TopicListScreen.kt` 局部 `CreateStepSaver`（新建流程步骤）。StateSavers.kt **纯核心禁 import android.\***（`isReturnDefaultValues=true` 下 JVM 假绿围栏）。
-- **保存面**（两宿主镜像＋主题页）：草稿三件套／多选态＋选中集／编辑与删除目标身份（按 `EntryKey`）／用户工作流对话框旗标／moveFlow（含 `newTopicInput`）。**不保存**：重载可再得的数据态（entries/topics）、瞬态 UI（菜单/关于/外观框）、系统态对话框（首启引导）、`scrollAfterAdd`。例外：数据文件失效态与失效对话框的开态自 2026-11-26 起过重建保全——失效态每次刷新重判，对话框冷启动后失效即重弹（§4.1）。**已知缺口（TD-094，2026-11-30 真机发现，未修）**：`moveTopics`（移入目标列表）按「不保存、重载再得」处理，但目标选择框经重建恢复后**没有重载**——对话框与流程步都在，列表里只剩「新建主题…」，取消重开才恢复。
+- **保存面**（两宿主镜像＋主题页）：草稿三件套／多选态＋选中集／编辑与删除目标身份（按 `EntryKey`）／用户工作流对话框旗标／moveFlow（含 `newTopicInput`）。**不保存**：重载可再得的数据态（entries/topics）、瞬态 UI（菜单/关于/外观框）、系统态对话框（首启引导）、`scrollAfterAdd`。例外：数据文件失效态与失效对话框的开态自 2026-11-26 起过重建保全——失效态每次刷新重判，对话框冷启动后失效即重弹（§4.1）。**不保存项的重载／重推导**（2026-12-01，TD-094）：`moveTopics`（移入目标列表）与同名指路对象按「不保存、重载再得」处理，但此前没有对应的重载——流程步恢复到目标选择步时列表里只剩「新建主题…」，恢复到同名指路步时指路框显示空名字（2026-11-30 真机发现）。现在两宿主在对话框栈之前调用 `MoveFlowRestoreEffect`：流程步变化时按需重载主题列表、按命名草稿重推导同名对象（`MoveFlowRestore` 纯函数，JVM 钉死）；`SameNameDialog` 只在同名对象非空时弹，重推导不出（主题已不在）则流程回命名步、草稿保留。
 - **红线**：草稿/多选/flow 的 `rememberSaveable` **既无 key 也无 inputs**（`rememberSaveable` 不带 key/inputs 时，代码位置或 inputs 任一变化即静默丢已保存状态——specs 106 修订⑤确立的纪律）。
 - **executing 重推导**：move 事务全程在 `synchronized` 块内**零挂起点**——重建不能打断事务中段，事务跑完但结果被丢弃＝快照 `executing` 可能失真。恢复＝暂记 failed 呈重试面貌＋一次性标记，**首次重载成功后按选中集（经 retainedSelection 过滤）存空重推导**真实结局：空＝事务已完成→静默关流程；非空＝未发生或部分完成（「两边都有」的软中间态，specs 84(d)）→保持重试幂等收敛（`MoveRestoreDecision` 纯函数，JVM 钉死）。
 - **恢复开态副作用防御**：恢复帧 LaunchedEffect 自动聚焦早于对话框窗口挂载会崩（真机实证，v1.6.1 验收用例 C-1）——所有自动聚焦走 `ui/SafeFocus.kt` 的 `requestFocusSafe()`（等一帧＋runCatching）。
@@ -481,7 +484,7 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 
 | 层 | 现状 | 说明 |
 |---|---|---|
-| 纯 JVM 单测 | ✅ 主体（366 用例） | `EntryParserTest`、`CalendarEntryMapperTest`、`DuplicateHintThrottleTest`、`FileBasedMarkdownFileTest`（mock Context）、`FileRepositoryFirstLaunchTest`、`MarkdownParserTest`（parseMarkdownEntries 薄包装，K5 对应）、`ArchiveRestoreDeduplicationTest`、`EntryDeletionIntegrationTest`；v1.4~v1.6.1 增 `TopicMoveTransactionTest`、`TopicRepositoryTest`、`MoveOutcomeMappingTest`、`ArchiveOutcomeMappingTest`、`MultiSelectTest`、`SecondLevelEquivalenceTest`、`StateSaversTest`/`MoveFlowHolderRestoreTest`/`MoveRestoreDecisionTest`（状态保全纯核心）；**架构评审批次一（2026-11-26）增** `EntryParserIntegrityTest`、`FileBasedMarkdownFileIntegrityTest`、`SafMarkdownFileTest`（经 I/O 缝＋临时目录恢复件，覆盖写入协议与恢复判定全部分支）、`ArchiveTransactionTest`、`ShareIntakeTest`、`StorageAccessDecisionTest`、`FileRepositorySwitchTest`、`FileRepositoryStorageTest`、`EntryKeySaverTest`；`EntryDeletionIntegrationTest`／`ArchiveRestoreDeduplicationTest` 重写为直调生产路径，`ExportFormatTest` 补字符级出口检查 |
+| 纯 JVM 单测 | ✅ 主体（382 用例） | `EntryParserTest`、`CalendarEntryMapperTest`、`DuplicateHintThrottleTest`、`FileBasedMarkdownFileTest`（mock Context）、`FileRepositoryFirstLaunchTest`、`MarkdownParserTest`（parseMarkdownEntries 薄包装，K5 对应）、`ArchiveRestoreDeduplicationTest`、`EntryDeletionIntegrationTest`；v1.4~v1.6.1 增 `TopicMoveTransactionTest`、`TopicRepositoryTest`、`MoveOutcomeMappingTest`、`ArchiveOutcomeMappingTest`、`MultiSelectTest`、`SecondLevelEquivalenceTest`、`StateSaversTest`/`MoveFlowHolderRestoreTest`/`MoveRestoreDecisionTest`（状态保全纯核心）；**架构评审批次一（2026-11-26）增** `EntryParserIntegrityTest`、`FileBasedMarkdownFileIntegrityTest`、`SafMarkdownFileTest`（经 I/O 缝＋临时目录恢复件，覆盖写入协议与恢复判定全部分支）、`ArchiveTransactionTest`、`ShareIntakeTest`、`StorageAccessDecisionTest`、`FileRepositorySwitchTest`、`FileRepositoryStorageTest`、`EntryKeySaverTest`；`EntryDeletionIntegrationTest`／`ArchiveRestoreDeduplicationTest` 重写为直调生产路径，`ExportFormatTest` 补字符级出口检查；**验收缺陷修复（2026-12-01）增** `MoveRestoreDecisionTest` 的流程步补数 8 例、`SafMarkdownFileTest` 的回滚提示 5 例、`ArchiveOutcomeMappingTest` 的主题归档文案 3 例 |
 | Robolectric | ⚠️ 依赖已声明，当前环境跑不了（android-all jar 下载失败，TD-003） | FileBased 与 SAF 路径都用纯 JVM 覆盖（后者经 I/O 缝） |
 | Instrumented | ⚠️ 源集未建（`src/androidTest` 不存在） | 真实 provider 的行为（授权失效、各家文档选择器差异）与界面失效态靠 **qa 包真机手动验证**（清单见 `plans/active/data-integrity-plan.md` §3） |
 
@@ -514,12 +517,12 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 | K12 | SAF 授权丢失（覆盖安装清授权；realme 实测 `takePersistableUriPermission` 未持久化）→ 静默空列表、分享数据"无声分家" | ✅ 已修复（v1.2.2，TD-021）：读失败+SAF 弹「数据文件访问已失效」对话框（重选/回退）；分享失效明示；真机活体验收。2026-11-26 起启动期判定不可访问也不再自动回退（specs 108，§4.1）。2026-11-30 实测补注：RMX3560／Android 14 上同包 `adb install -r` 后持久化授权**保留**（「覆盖安装清授权」这一触发在该机未复现）；失效路径改以「文件被移走」触发验证，对话框、两个出口均通过 |
 | K13 | 归档详情残留活动文件的提醒徽标（快照视图语义错位） | ✅ 已修复（v1.2.2，真机验收发现）：readOnly 视图不渲染徽标 |
 
-架构评审批次一（2026-11-26）修复的 TD-057~085 及各自状态见 [plans/debt-tracker.md](./plans/debt-tracker.md) 的结项登记；仍开着的：「当前文档」单点归属的余下部分（TD-063~066，批次二）、恢复件文件名的哈希碰撞未防护（TD-090）、旧版本残留的 `.tmp_<随机>.md` 孤儿件不按新规则清理（TD-092），以及 TD-082/083/086/087。2026-11-27 新登记：SAF 写入协议断电安全的前提未验证（TD-093，§4.2 注）。2026-11-30 真机验收新登记（存量缺陷，均未修，待裁定）：「移入主题」目标选择框经 Activity 重建后目标列表为空（TD-094——`moveTopics` 是普通 `remember`，不随状态保存也不重载，与 §6.4 的「移入流程过重建不丢」有一处例外）；SAF 软恢复的提示在冷启动时可能丢失（TD-095——列表刷新与旧数据隔离迁移两个协程并发读，谁先完成回滚不确定，只有前者看 `recovered`）；主题归档文案在设计、实现、用例三处不一致（TD-096）。
+架构评审批次一（2026-11-26）修复的 TD-057~085 及各自状态见 [plans/debt-tracker.md](./plans/debt-tracker.md) 的结项登记；仍开着的：「当前文档」单点归属的余下部分（TD-063~066，批次二）、恢复件文件名的哈希碰撞未防护（TD-090）、旧版本残留的 `.tmp_<随机>.md` 孤儿件不按新规则清理（TD-092），以及 TD-082/083/086/087。2026-11-27 新登记：SAF 写入协议断电安全的前提未验证（TD-093，§4.2 注）。2026-11-30 真机验收新登记的三条存量缺陷——「移入主题」目标选择框经 Activity 重建后目标列表为空（TD-094，§6.4）、SAF 软恢复的提示在冷启动时可能丢失（TD-095，§4.2）、主题归档文案在设计、实现、用例三处不一致（TD-096）——已于 2026-12-01 修复（提交 `607eb15`、`174a284`、`cc25407`；代码落地＋JVM 回归，**修复后的真机回归待补**）。结项登记与遗留见 [plans/debt-tracker.md](./plans/debt-tracker.md) 文末。
 
 ### 8.2 对用户的约束声明（README 同步）
 
 - 外部编辑器直编 `Appendo.md` 不支持（ZWSP 机制会被破坏；复制/分享出口已剥离标记）。
-- 自定义目录（SAF）为软恢复：崩溃或断电后回滚到上一次确认良好的状态——最近一次未完成的写入可能丢失，文件不停在半写状态；回滚发生时提示「检测到上次异常退出，已从备份恢复，请检查近期改动」。备份本身不可信时（极罕见）应用进失效态，不显示也不写入该文件。断电保护以主文档的 `fsync` 生效为前提（本机存储满足；云盘类 provider 未实测——§4.2 注、TD-093）。〔开发者注：这句里的「回滚发生时提示」目前不可靠——冷启动时提示约半数丢失，回滚本身每次都发生；TD-095，修复前 README 表述暂不改〕
+- 自定义目录（SAF）为软恢复：崩溃或断电后回滚到上一次确认良好的状态——最近一次未完成的写入可能丢失，文件不停在半写状态；回滚发生时提示「检测到上次异常退出，已从备份恢复，请检查近期改动」。备份本身不可信时（极罕见）应用进失效态，不显示也不写入该文件。断电保护以主文档的 `fsync` 生效为前提（本机存储满足；云盘类 provider 未实测——§4.2 注、TD-093）。〔开发者注：TD-095——2026-11-30 真机实测冷启动时提示约半数丢失（回滚本身每次都发生）；2026-12-01 起提示不再依赖「哪次读完成了回滚」（§4.2「提示归属」），README 表述不变；修复后的真机回归待补〕
 - 不建议降级安装（旧版读不了毫秒条目——数据仍在文件中，重装新版恢复显示；T-dgchk 已核实 v1.0.x 追加为纯 append 模式、不会重写文件）。
 - 旧数据 `---`/`# Appendo` 行：进入主界面时自动迁移修复（§3.1），残余边界极少数仍不可见；迁移会改写当前数据文件（含经「自定义目录」选定的第三方 Markdown 文件）。
 - 重复时间戳（归档恢复＋编辑的组合会产生）：编辑／删除作用于所点的那条；完全相同的重复条目在删除时一并删除。时间戳被回拨或向西换时区后，新条目的时间戳接续文件内末条递增，直到真实时间追上（§3.2）。
@@ -597,6 +600,7 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 - 读失败没有被当成空文件处理（对照 §4.4 四条破坏链，不要新增第五条）
 - SAF 写路径若变，核对写入协议四步与恢复判定表（§4.2）——「标记在则备份必完整」与「恢复不了不删标记」两条不能破
 - 动了切换数据文件／回退默认：先消费恢复件，消费不了不得删（`releaseRecoveryFiles`，§4.2）
+- 界面要提示「已从备份恢复」时经 `takeRecoveryNotice()` 取，不直接读本次读的 `recovered`（§4.2「提示归属」，TD-095）
 - 动了 `FileRepository` 的配置读写：界面侧不得缓存存储模式，句柄经 `openCurrentDocument` 现取（§4.1）
 - `ShareReceiverActivity` 直接实例化的路径是否受影响（§4.1）
 
@@ -608,6 +612,7 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 - 单条编辑／删除一律按 `EntryKey` 寻址，不新增按时间戳的入口（§3.2）
 - 读类动作先看 `readAllWithStatus().failed` 再解释内容（§4.4）
 - UI 决策逻辑落纯函数并配 JVM 全组合测试；出口格式化改动扩 `ExportFormatTest`
+- 新增「不保存、重载再得」的状态时，同时写它在恢复路径上的重载——首次进入时的那次加载，恢复路径上不会再跑一遍（§6.4，TD-094）
 
 **动了 manifest / 权限**
 - exported 组件清单未意外扩大（当前仅双 Activity）；新增 receiver/组件须同步核对 §8.3 攻击面描述
@@ -625,22 +630,22 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 
 | 验收对象 | 手段 | 状态 |
 |---|---|---|
-| 单元回归 | `./gradlew :Appendo:testDebugUnitTest --rerun --max-workers=1` 全绿（改数据协议/存储层必跑） | ✅ 2026-11-27（架构评审批次一 366 用例，0 失败 0 跳过，`--rerun-tasks` 从零重跑；此前基线 v1.6.1 的 270） |
-| 构建 | `./gradlew :Appendo:assembleDebug :Appendo:assembleQa` 成功 | ✅ 2026-11-27 |
+| 单元回归 | `./gradlew :Appendo:testDebugUnitTest --rerun --max-workers=1` 全绿（改数据协议/存储层必跑） | ✅ 2026-11-27（架构评审批次一 366 用例，0 失败 0 跳过，`--rerun-tasks` 从零重跑；此前基线 v1.6.1 的 270）；2026-12-01 验收缺陷修复后 382 用例，0 失败 0 跳过（三个提交各自的树上全量重跑：374／379／382） |
+| 构建 | `./gradlew :Appendo:assembleDebug :Appendo:assembleQa` 成功 | ✅ 2026-11-27；`assembleDebug`／`assembleQa` 2026-12-01 在 `cc25407` 上重跑成功 |
 | 默认模式数据完整性（真机） | 追加/删除/编辑后核对文件：qa 包用 `adb shell run-as com.yiyue31.android.appendo.qa cat /storage/emulated/0/Android/data/com.yiyue31.android.appendo.qa/files/Appendo.md`（Android 11+ 文件管理器**无法**访问该目录，勿用"文件管理器查看"）；核对内容完整、无半写、无 BOM。RMX3560／Android 14 上这条 `run-as` 读法被拒，改走 `adb backup`（见上） | ✅ 2026-11-27（qa 包；毫秒时间戳严格递增、按 key 编辑／删除后其余条目逐字节不变） |
-| SAF 模式（真机） | 切换外部文件 → 写入 → 读回一致。崩溃恢复需**在写入窗口内中断**才触发（"限制后台后杀进程"发生在后台化时、造不出窗口，勿用）；定时 `am crash` 命中不了十几毫秒的窗口，配方改用同 uid 的看门狗：`run-as <qa 包> sh -c '…'` 在应用数据目录轮询 `.pending`，一有内容就 `kill -9`（数据文件用约 6MB 的，窗口才够长） | ✅ 2026-11-30：切换、写入、读回一致；写入窗口内杀进程 8 次（主文件没动／被截成 0 字节／已整份写入三种落点）＋摆状态 10 次，每次重拉都回滚到写前字节、`.pending` 删除、之后追加正常。**提示不可靠**：「检测到上次异常退出，已从备份恢复」18 次只出现 4 次（TD-095，未修） |
+| SAF 模式（真机） | 切换外部文件 → 写入 → 读回一致。崩溃恢复需**在写入窗口内中断**才触发（"限制后台后杀进程"发生在后台化时、造不出窗口，勿用）；定时 `am crash` 命中不了十几毫秒的窗口，配方改用同 uid 的看门狗：`run-as <qa 包> sh -c '…'` 在应用数据目录轮询 `.pending`，一有内容就 `kill -9`（数据文件用约 6MB 的，窗口才够长） | ✅ 2026-11-30：切换、写入、读回一致；写入窗口内杀进程 8 次（主文件没动／被截成 0 字节／已整份写入三种落点）＋摆状态 10 次，每次重拉都回滚到写前字节、`.pending` 删除、之后追加正常。**提示曾不可靠**：「检测到上次异常退出，已从备份恢复」18 次只出现 4 次（TD-095）——2026-12-01 已修（`174a284`，JVM 5 例钉住），**修复后的真机复验待补** |
 | 数据文件失效态与切换（真机） | TC-110、111、119、124（qa 包）：撤销授权或移走文件后冷启动 → 弹框、配置仍在；重选原文件 → 数据完整；回退默认 → 显示默认文件；选只读文件 → 提示、不切换 | ✅ 2026-11-27（首启引导）、11-30（其余）：移走文件后冷启动弹框、配置保留；关闭后面板可见、无假空态；失效态下追加失败并重弹、草稿保留；恢复访问后回前台即恢复；失效对话框的「重选文件」「回退默认」出口均过；重选同一文件逐字节不变；切到空文件显示空态；四个读类动作均「读取失败」。**未做**：只读文件（本机造不出，JVM 覆盖）；「撤销授权」触发（同包覆盖安装后授权仍在） |
 | 同时间戳两条（specs 110） | 只归档 → 编辑其中一条 → 恢复该归档；对其中一条编辑／删除 → 该条生效、另一条逐字节不变；两条间切换编辑草稿不串 | JVM ✅ 2026-11-26（`FileBasedMarkdownFileIntegrityTest`、`SafMarkdownFileTest`、`EntryDeletionIntegrationTest`）；真机 ✅ 2026-11-27（TC-117 主界面与工作区，改前／改后逐字节比对） |
 | 删除最后一条（TD-016 修复后） | 删除唯一条目 → 列表立即清空、计数归 0、与"已删除"Toast 一致 | ✅ 2026-09-02（用户验证：删空立即归零） |
 | 出口干净度 | 复制全部/复制单条/分享/日历预填 → 粘贴进**可检测 U+200B 的工具**（支持"显示不可见字符"的编辑器或在线 zero-width 检查器）比对无零宽字符 | JVM 字符级 ✅ 2026-11-26（`ExportFormatTest`：内容本身长得像结构标记时与用户原文逐字符相等、零宽字符扫描）；真机粘贴检查 ⛔ 未做 |
-| 归档并清空／归档恢复 | 归档失败不清空；恢复只追加缺失条目、Toast 报「已追加 X 条（跳过 Y 条已存在）」 | JVM ✅ 2026-11-26（`ArchiveTransactionTest` 含并发追加不丢；`ArchiveRestoreDeduplicationTest` 直调生产路径）；真机回归 TC-020／021／022／097／099b／099c ✅ 2026-11-27（恢复 toast「已追加 1 条（跳过 4 条已存在）」）。TC-097 的用例字面与实现不一致已订正，设计词条表与实现的出入见 TD-096 |
+| 归档并清空／归档恢复 | 归档失败不清空；恢复只追加缺失条目、Toast 报「已追加 X 条（跳过 Y 条已存在）」 | JVM ✅ 2026-11-26（`ArchiveTransactionTest` 含并发追加不丢；`ArchiveRestoreDeduplicationTest` 直调生产路径）；真机回归 TC-020／021／022／097／099b／099c ✅ 2026-11-27（恢复 toast「已追加 1 条（跳过 4 条已存在）」）。TC-097 的用例字面与实现不一致已订正；主题侧二选一框正文 2026-12-01 按设计改为两路各一句（TD-096，`cc25407`），**真机复验待补** |
 | 分享接收 | 分享一个文件（只有附件）→ toast「不支持接收文件，未追加」、文件不动；分享到达后立即切深浅模式 → 只追加一条 | 判定 JVM ✅ 2026-11-26（`ShareIntakeTest`）；真机 ✅：仅文件、文本＋文件、非 SEND 动作（2026-11-27），分享后 0.05 秒切系统深色——接收 Activity 被重建，回执 1 次、只追加 1 条（2026-11-30）。分享上限 10000／10001 字（TC-053）与自定义目录失效时分享回退默认文件并明示（TC-057）同日真机过 |
 | qa 包隔离 | 安装 qa 包 → 桌面出现「Appendo QA」，与日常包并存，日常包数据不变 | 构建、包名与应用名核对 ✅ 2026-11-26；装机 ✅ 2026-11-27；日常包不变 ✅ 2026-11-30（验收前后内部文件与数据文件的大小、sha256、修改时间逐项相同） |
 | 导航参数含 `%` | 新建名含 `%` 的主题并进入 → 可正常进入工作区 | ✅ 2026-11-27（TC-125：名含 `%` 的主题可进工作区、名含 `%` 的归档可打开） |
 | 升级兼容 | 旧秒级数据装新版本条目可读、计数正确（默认模式需 adb 推送旧格式文件；SAF 模式可外部构造后选择） | ✅ 2026-08-31（1.2.0→1.2.1 数据保留） |
 | 移入/移出/转移（真机） | 多选移入主题 → 工作区与主列表两侧核对；移出/转移往返；失败态（授权失效）对话框保持重试幂等收敛 | ✅ 移入：v1.4.0 真机合并验收（`plans/completed/topic-ia-split-plan.md`）；转移等：v1.6.1 真机马拉松 TC-045／050 与 09x 段过（执行注记见 test-cases 修订记录 v1.2.1） |
 | 主题工作区（真机） | 编辑/删除/批量/新增/复制/分享/归档与主界面同权走查；标题行计数防闪（重载不闪 0） | ✅ 2026-11-23（v1.6.1 真机马拉松：09x 段真机全过，降级清单见 `plans/completed/v1.6.1-quality-plan.md` §4） |
-| UI 状态保全（真机） | 多选/对话框/草稿在深浅切换重建后恢复；恢复开态对话框聚焦不崩（SafeFocus）；进程死亡后重拉同样恢复；陈旧目标校验 | 部分 ✅：重建恢复＋SafeFocus 防崩 2026-11-20；进程死亡（`run-as kill -9`）2026-11-30——主界面与工作区的输入草稿（TC-104）、编辑目标被外部删掉后关框且草稿保留、选中集剔除已删条目（TC-105）均过；**缺口**：移入流程的目标列表经重建后为空（TD-094，未修）。TC-103（对话框堆叠）与「不保留活动」腿本机构造不出 |
+| UI 状态保全（真机） | 多选/对话框/草稿在深浅切换重建后恢复；恢复开态对话框聚焦不崩（SafeFocus）；进程死亡后重拉同样恢复；陈旧目标校验 | 部分 ✅：重建恢复＋SafeFocus 防崩 2026-11-20；进程死亡（`run-as kill -9`）2026-11-30——主界面与工作区的输入草稿（TC-104）、编辑目标被外部删掉后关框且草稿保留、选中集剔除已删条目（TC-105）均过；移入流程的目标列表经重建后为空（TD-094）已于 2026-12-01 修复（`607eb15`），**真机复验待补**（目标选择步与同名指路步，两宿主）。TC-103（对话框堆叠）与「不保留活动」腿本机构造不出 |
 | 主题（v1.3，真机） | ①三态切换即时生效 + 重启保持 + 滚动/导航不重置；②跟随系统：前台实时/后台切回/切回手动独立；③深色走查（三页+全部对话框+菜单+空状态+滑动中间态+状态栏图标）；④冷启动三模式无闪屏 + 深色系统分享无白闪；⑤浅色回归 | ✅ 2026-09-18 全部通过（三态/跟随系统前后台/深色走查/浅色回归；含持久化 `commit()` 修复 TD-024） |
 | 出口格式化（v1.3，真机） | 分享全部 → 有道云笔记/系统便签全部条目完整可见（原只显示第一条）；复制全部粘贴干净；单条复制不变 | ✅ 2026-09-18 用户验证通过 |
 

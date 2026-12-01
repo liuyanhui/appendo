@@ -9,6 +9,7 @@
 > | 2026-11-19 | Yiyue + Claude | **三视角评审（架构/工程/测试，并行，26 项发现）后修订二＝定稿**：3 必修簇全落——①executing 语义重推导（架构师读码：synchronized 块零挂起点，配置变更不能取消事务中段，事务跑完但结果被丢弃→executing 快照可能「撒谎」；恢复后按选中集存空重推导真实结局）②D3 改分立式（工程师实测论证：一体式需重写 40+ 读写点，分立式 remember→rememberSaveable 一字之差＋3 个自定义 Saver）③测试同步义务（受影响面 TC 清单＋10x 新段＋corruption 穷举＋假绿围栏）。应补全落：TopicListScreen 第四丢失面纳入/inputs 红线补全/runtime-saveable 显式声明/onSaveInstanceState 间隙/listState 作用域核验/容量守卫四元组指纹/精确插桩点/表述修正。D1~D4 裁定落 §7 |
 > | 2026-11-19 | Yiyue + Claude | **实施修正（编码启动时）**：§3.5 容量守卫降级自「四元组指纹匹配」改「确定性截断保留子集」——Saver restore 时序（首次组合期，entries 未加载）使匹配方案不可行，两阶段接线引入全局 pending 面＝更劣债务；截断零新接线 JVM 直测。test-cases TC-106 判据随动（v1.2 行已注）。其余不变 |
 > | 2026-11-27 | Yiyue + Claude | **后续修订指针（架构评审批次一，不改前文）**：编辑草稿的归属标记由 `lastEditedTs`（String，内置 Saver）改为 `lastEditedKey`（`EntryKey?`，新增 `NullableEntryKeySaver`，specs 110）；待删除条目的保全同样按 key。§3.1「自定义 Saver 仅 3 个」现为 6 个（另有 `NullableStringSaver`、`TopicDocumentSaver`、`NullableEntryKeySaver`），以 `ui/StateSavers.kt` 与 `ui/CLAUDE.md` 为准 |
+> | 2026-12-01 | Yiyue + Claude | **后续修订指针（TD-094，不改前文）**：§3.2 把 `moveTopics`／`topics`／`sameNameExisting` 列在「不保存（重载/重推导）」，但对应的重载／重推导当时没有写——流程步恢复到目标选择步时目标列表只剩「新建主题…」，恢复到同名指路步时指路框显示空名字（2026-11-30 真机发现）。2026-12-01 落码：`MoveFlowRestore`（纯函数）＋`MoveFlowRestoreEffect`（两宿主在对话框栈之前调用）；`SameNameDialog` 只在同名对象非空时弹，重推导不出则回命名步。Saver 不变；提交 `607eb15` |
 >
 > **权威输入**：debt-tracker TD-051；test-cases §9 已知边界行；specs 修订⑤（关窗不丢字）＋106 契约（草稿提升宿主/两宿主镜像/禁挂键）＋107 准入门槛；84(d) 幂等收敛。
 >
