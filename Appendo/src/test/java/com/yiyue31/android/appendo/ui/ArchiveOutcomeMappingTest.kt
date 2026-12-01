@@ -89,4 +89,38 @@ class ArchiveOutcomeMappingTest {
         assertTrue(Microcopy.toastArchivedAndCleared(archiveName).endsWith("，已清空"))
         assertTrue(Microcopy.toastArchivedTo(archiveName).startsWith("已归档到 "))
     }
+
+    // ---------- ⑥ 主题侧二选一框：两路各一句说明（TD-096；specs 102(g)、103；工作区补全设计 §5.2／§7） ----------
+
+    @Test
+    fun topicArchiveBody_eachPathStatesItsOwnConsequence() {
+        // 真机缺陷（TD-096）：主题侧两路此前共用「将备份主题「X」的 N 条。」——「归档并清空」那一路看不出会清空
+        assertEquals(
+            "将备份并清空主题「QA%Topic」的 10 条。",
+            topicArchiveBody(ArchivePath.ARCHIVE_AND_CLEAR, 10, "QA%Topic")
+        )
+        assertEquals(
+            "将备份主题「QA%Topic」的 10 条（条目保留）。",
+            topicArchiveBody(ArchivePath.ARCHIVE_ONLY, 10, "QA%Topic")
+        )
+    }
+
+    @Test
+    fun topicArchiveBody_clearPathAlwaysNamesTheClear() {
+        // 主题名带标点、条数为 1 也一样：清空那句必须写明清空，只归档那句不得出现「清空」
+        for (topic in listOf("X", "测试，2", "a「b」")) {
+            val clear = topicArchiveBody(ArchivePath.ARCHIVE_AND_CLEAR, 1, topic)
+            val only = topicArchiveBody(ArchivePath.ARCHIVE_ONLY, 1, topic)
+            assertTrue(clear, clear.contains("清空主题「$topic」"))
+            assertFalse(only, only.contains("清空"))
+            assertTrue(only, only.contains("主题「$topic」") && only.contains("条目保留"))
+        }
+    }
+
+    @Test
+    fun topicArchiveSuccessToasts_followDesignSection7() {
+        // specs 103：成功 toast 字面设计定（工作区补全设计 §7）；一次清空只有这一条，没有第二条「可删除空主题」指路
+        assertEquals("已备份并清空主题「X」，可在归档管理查看", Microcopy.toastTopicArchivedAndCleared("X"))
+        assertEquals("已备份主题「X」", Microcopy.toastTopicArchived("X"))
+    }
 }

@@ -274,8 +274,11 @@ internal object Microcopy {
 
     // ---- 主题归档词族（己批次 WB-1，设计 §7 定稿）----
 
-    /** 主题二选一框正文（一层明示作用域，§5.2）。 */
-    fun dlgTopicArchiveBody(n: Int, topic: String): String = "将备份主题「$topic」的 $n 条。"
+    /** 主题二选一框「归档并清空」一句：一层明示作用域与清空后果（§5.2／§7；specs 102(g)、103）。 */
+    fun dlgTopicArchiveClearBody(n: Int, topic: String): String = "将备份并清空主题「$topic」的 $n 条。"
+
+    /** 主题二选一框「只归档」一句：一层明示作用域，写明条目保留（§5.2／§7）。 */
+    fun dlgTopicArchiveOnlyBody(n: Int, topic: String): String = "将备份主题「$topic」的 $n 条（条目保留）。"
 
     /** 主题归档并清空成功（含指路，§7）。 */
     fun toastTopicArchivedAndCleared(topic: String): String = "已备份并清空主题「$topic」，可在归档管理查看"
@@ -285,9 +288,6 @@ internal object Microcopy {
 
     /** 主题只归档成功。 */
     fun toastTopicArchived(topic: String): String = "已备份主题「$topic」"
-
-    /** 清空成功指路（会话级）。 */
-    const val TOAST_TOPIC_CLEAR_GUIDE = "已清空，可删除空主题"
 
     /** 非空主题右滑钳 0 指路（会话级一次性）。 */
     const val TOAST_TOPIC_DELETE_GUIDE = "清空主题后方可删除"
