@@ -159,8 +159,8 @@ fun MainScreen(
     // N-4：移入流程过重建（save＝保存时点 snapshot 现值；restore＝restored 工厂——executing 暂记
     // failed＋restoredFromExecuting 标记，重载后经 MoveRestoreDecision 重推导真实结局）
     val moveFlow = rememberSaveable(saver = MoveFlowHolderSaver) { MoveFlowHolder() }
-    var moveTopics by remember { mutableStateOf(emptyList<TopicDocument>()) } // 重载不保存
-    var sameNameExisting by remember { mutableStateOf<TopicDocument?>(null) } // 由流程步重推导不保存
+    var moveTopics by remember { mutableStateOf(emptyList<TopicDocument>()) } // 重载不保存——恢复后由 MoveFlowRestoreEffect 补（TD-094）
+    var sameNameExisting by remember { mutableStateOf<TopicDocument?>(null) } // 由流程步重推导不保存（MoveFlowRestoreEffect）
     // N-4：删除确认态提升至顶层＋saveable（原嵌套列表分支 remember——重建丢失；提升后
     // refreshEntryCount 可做陈旧校验；读失败分支不参与组合＝自然不恢复＝正确行为）
     var showDeleteDialog by rememberSaveable { mutableStateOf(false) }
@@ -1162,6 +1162,19 @@ fun MainScreen(
     }
 
     // —— 「移入主题」流程对话框栈（T-06，§8.1；对话框本体在 TopicMoveDialogs.kt）——
+    // TD-094：目标列表与同名对象不保存——流程步恢复到目标选择／同名指路步时补数（重建后列表曾是空的）
+    MoveFlowRestoreEffect(
+        step = moveFlow.step,
+        newTopicInput = moveFlow.newTopicInput,
+        topics = moveTopics,
+        sameNameExisting = sameNameExisting,
+        listTopics = { withContext(Dispatchers.IO) { topicRepository.listTopics() } },
+        onData = { topics, sameName ->
+            moveTopics = topics
+            sameNameExisting = sameName
+        },
+        onStep = { moveFlow.goTo(it) }
+    )
     when (moveFlow.step) {
         MoveFlowStep.SELECT_TARGET -> TopicSelectDialog(
             topics = moveTopics, // createdAt 倒序（TopicRepository.listTopics 序）
@@ -1218,10 +1231,10 @@ fun MainScreen(
             onDismiss = { moveFlow.goTo(MoveFlowStep.SELECT_TARGET) } // 「取消」→ 回对话框 1（§8.1）
         )
         MoveFlowStep.SAME_NAME -> SameNameDialog(
-            existingName = sameNameExisting?.displayName ?: "",
-            onMoveToExisting = {
+            existing = sameNameExisting,
+            onMoveToExisting = { existing ->
                 // 「移入该主题」→ 目标切该已有主题，直达对话框 3（§8.1）
-                moveFlow.selectTarget(sameNameExisting)
+                moveFlow.selectTarget(existing)
                 sameNameExisting = null
                 moveFlow.clearFailed()
                 moveFlow.goTo(MoveFlowStep.CONFIRM)

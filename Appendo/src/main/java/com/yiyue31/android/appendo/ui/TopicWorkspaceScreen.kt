@@ -477,6 +477,20 @@ fun TopicWorkspaceScreen(
 
     // —— 移出/转移对话框栈（MoveFlowHolder 驱动；复用移入对话框族，D2 新建子流程不旁路新写）——
 
+    // TD-094：目标列表与同名对象不保存——流程步恢复到目标选择／同名指路步时补数（重建后列表曾是空的）
+    MoveFlowRestoreEffect(
+        step = moveFlow.step,
+        newTopicInput = moveFlow.newTopicInput,
+        topics = topics,
+        sameNameExisting = sameNameExisting,
+        listTopics = { withContext(Dispatchers.IO) { topicRepository.listTopics() } },
+        onData = { loaded, sameName ->
+            topics = loaded
+            sameNameExisting = sameName
+        },
+        onStep = { moveFlow.goTo(it) }
+    )
+
     val currentVerb = moveFlow.verb
     when (moveFlow.step) {
         MoveFlowStep.CONFIRM -> {
@@ -551,9 +565,9 @@ fun TopicWorkspaceScreen(
         }
         MoveFlowStep.SAME_NAME -> {
             SameNameDialog(
-                existingName = sameNameExisting?.displayName.orEmpty(),
-                onMoveToExisting = {
-                    moveFlow.selectTarget(sameNameExisting)
+                existing = sameNameExisting,
+                onMoveToExisting = { existing ->
+                    moveFlow.selectTarget(existing)
                     moveFlow.goTo(MoveFlowStep.CONFIRM)
                 },
                 onDismiss = { moveFlow.goTo(MoveFlowStep.NEW_TOPIC) } // 回对话框 2（输入保留）

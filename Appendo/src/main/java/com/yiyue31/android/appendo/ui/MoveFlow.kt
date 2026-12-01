@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.yiyue31.android.appendo.data.TopicDocument
+import com.yiyue31.android.appendo.data.TopicNameRules
+import com.yiyue31.android.appendo.data.TopicNameValidation
 import com.yiyue31.android.appendo.util.MoveResult
 
 /**
@@ -166,6 +168,57 @@ internal object MoveRestoreDecision {
         !restoredExecuting -> Action.NONE
         retainedKeysEmpty -> Action.CLOSE_FLOW
         else -> Action.KEEP_RETRY
+    }
+}
+
+/**
+ * 流程步恢复后的补数决策（td-051 设计 §3.2「不保存：moveTopics／topics／sameNameExisting（重载/重推导）」，TD-094）。
+ *
+ * 流程步随 [MoveFlowHolder] 保存，目标选择步要用的主题列表、同名指路步要用的同名对象却不保存。
+ * Activity 重建或进程死亡后恢复到这两步时它们是空的——此前没有补：目标选择框里只剩「新建主题…」，
+ * 同名指路框里的主题名是空的。两宿主在流程步变化时按这里判定补数（纯函数，JVM 可测）。
+ */
+internal object MoveFlowRestore {
+
+    /** 补数结果：流程步恢复后宿主要写回的列表与同名对象，以及流程该停在哪一步。 */
+    data class Settled(
+        val topics: List<TopicDocument>,
+        val sameName: TopicDocument?,
+        val step: MoveFlowStep?
+    )
+
+    /** 这一步是否依赖主题列表：目标选择直接用；同名指路要用它重推导同名对象。 */
+    fun needsTopics(step: MoveFlowStep?): Boolean =
+        step == MoveFlowStep.SELECT_TARGET || step == MoveFlowStep.SAME_NAME
+
+    /**
+     * 按取到的主题列表定出要写回宿主的三样（[topics]＝宿主已持有的列表，空则由调用方重载后传入）：
+     * 同名指路步缺同名对象 → 按命名草稿重推导；重推导不出（主题已不在，或列表取不到）→ 流程回命名步，
+     * 草稿保留——不留一个没有名字的指路框，此时再点「创建」按当时的主题列表重新判定。
+     * 其余步骤原样返回（已有同名对象不换、null 照旧是 null）。
+     */
+    fun settle(
+        step: MoveFlowStep?,
+        newTopicInput: String,
+        topics: List<TopicDocument>,
+        sameNameExisting: TopicDocument?
+    ): Settled {
+        if (step != MoveFlowStep.SAME_NAME || sameNameExisting != null) {
+            return Settled(topics, sameNameExisting, step)
+        }
+        val sameName = sameNameTopic(topics, newTopicInput)
+        return Settled(topics, sameName, if (sameName == null) MoveFlowStep.NEW_TOPIC else step)
+    }
+
+    /**
+     * 命名草稿对应的已有主题（同名指路步恢复时重推导 [MoveFlowHolder] 里不保存的同名对象）。
+     * 判定直接走创建时的同名检测 [TopicNameRules.validate]——同口径由构造保证，不另抄一遍规则。
+     * 找不到（主题已不在，或草稿并非同名）返回 null。
+     */
+    fun sameNameTopic(topics: List<TopicDocument>, name: String): TopicDocument? {
+        val clash = TopicNameRules.validate(name, topics.map { it.displayName }) as? TopicNameValidation.Exists
+            ?: return null
+        return topics.firstOrNull { it.displayName == clash.displayName }
     }
 }
 

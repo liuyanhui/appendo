@@ -115,6 +115,42 @@ internal fun TopicSelectDialog(
 }
 
 /**
+ * 流程步恢复后的补数（TD-094）：两宿主在流程对话框栈之前调用。
+ *
+ * 流程步随 moveFlow 保存，目标选择步要用的主题列表、同名指路步要用的同名对象却不保存（td-051 设计 §3.2
+ * 「不保存：moveTopics／topics／sameNameExisting（重载/重推导）」）——Activity 重建或进程死亡后恢复到这两步，
+ * 此前目标选择框里只剩「新建主题…」、同名指路框里的主题名是空的。这里在流程步变化时按 [MoveFlowRestore]
+ * 判定：列表不在就经 [listTopics] 重载，同名指路步缺同名对象就按命名草稿重推导，经 [onData] 写回宿主；
+ * 重推导不出（主题已不在）则经 [onStep] 回命名步（草稿保留）。正常打开（宿主已先取好列表）与其余
+ * 步骤不做任何事。同名对象补上之前 [SameNameDialog] 不弹（它自己认这个前提）。
+ *
+ * @param step 当前流程步（null＝未开启）
+ * @param topics 宿主持有的主题列表快照
+ * @param sameNameExisting 宿主持有的同名指路对象
+ * @param listTopics 取主题列表（宿主负责放到 IO 线程）
+ * @param onData 写回重载后的列表与重推导出的同名对象（只在实际补了数时调用）
+ * @param onStep 补数后流程步要变时调用（同名指路步回命名步）
+ */
+@Composable
+internal fun MoveFlowRestoreEffect(
+    step: MoveFlowStep?,
+    newTopicInput: String,
+    topics: List<TopicDocument>,
+    sameNameExisting: TopicDocument?,
+    listTopics: suspend () -> List<TopicDocument>,
+    onData: (topics: List<TopicDocument>, sameNameExisting: TopicDocument?) -> Unit,
+    onStep: (MoveFlowStep) -> Unit
+) {
+    LaunchedEffect(step) {
+        if (step == null || !MoveFlowRestore.needsTopics(step)) return@LaunchedEffect
+        val loaded = if (topics.isEmpty()) listTopics() else topics
+        val settled = MoveFlowRestore.settle(step, newTopicInput, loaded, sameNameExisting)
+        if (loaded !== topics || settled.sameName !== sameNameExisting) onData(loaded, settled.sameName)
+        settled.step?.let { if (it != step) onStep(it) }
+    }
+}
+
+/**
  * 对话框 2 新建命名（§8.1）：OutlinedTextField 自动聚焦弹键盘（沿 MainScreen 手动输入对话框惯例）。
  * 确认「创建」→ [onCreate]（校验链与创建一体经 TopicRepository.createEmptyTopic，原子无间隙；
  * 各校验失败分支→toast 且对话框保持，同名→对话框 2b，创建失败→中止流程，§8.1）。
@@ -173,19 +209,23 @@ internal fun NewTopicNameDialog(
 /**
  * 对话框 2b 同名指路（§8.1，83 修订 c）：「移入该主题」→ [onMoveToExisting]（目标切该已有主题，
  * 进对话框 3）；「取消」/点外 → [onDismiss]（回对话框 2，输入保留——输入状态在调用方未动）。
+ *
+ * [existing] 为 null 时不弹（TD-094）：流程步恢复到这一步时同名对象要先经 [MoveFlowRestoreEffect]
+ * 重推导补上，补上之前没有名字可显示、也没有目标可移——不留一个空名字的框。
  */
 @Composable
 internal fun SameNameDialog(
-    existingName: String,
-    onMoveToExisting: () -> Unit,
+    existing: TopicDocument?,
+    onMoveToExisting: (TopicDocument) -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (existing == null) return
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(Microcopy.DLG_SAME_NAME_TITLE, fontWeight = FontWeight.SemiBold) },
-        text = { Text(Microcopy.dlgSameNameBody(existingName)) },
+        text = { Text(Microcopy.dlgSameNameBody(existing.displayName)) },
         confirmButton = {
-            TextButton(onClick = onMoveToExisting) {
+            TextButton(onClick = { onMoveToExisting(existing) }) {
                 Text(Microcopy.BTN_MOVE_TO_EXISTING, color = MaterialTheme.colorScheme.primary)
             }
         },
