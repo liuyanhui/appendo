@@ -4,7 +4,7 @@
 > 状态: ✅ Phase 1 已实现（v1.1.0，2026-08-11）；Phase 2 重复提醒已实现（v1.2.0，2026-08-12，**无独立详细设计文档**，事后现状记录见 architecture.md §5）
 > 与实现的偏差（实现期漂移）：本文的 `ReminderSidecar`（util）实际落地为 `reminder/ReminderStore`（sidecar 单例，Compose State）+ `util/ReminderMetaCodec`（编解码）+ `util/ReminderLogic`（决策纯函数）；sidecar 由"单 JSON blob"改为 per-key 独立存储（避免读改写竞态）；文中引用的 `MainScreen.kt` 行号已失效
 > 现状架构见 [../architecture.md](../architecture.md)（本文为历史设计记录）
-> 关联: `docs/plans/reminder-plan.md`（任务进度，便于冷启动）
+> 关联: `docs/plans/completed/reminder-plan.md`（当时的任务进度；提醒功能已于 v1.5.0 整体退役、计划已归档——2026-12-02 改指针）
 
 ---
 
@@ -229,4 +229,4 @@ chips：`1 小时后 / 今晚 8 点 / 明早 9 点 / 明天此时` + 「自定�
 - **Phase 1（核心一次性提醒 + 验证）**：§4 组件、§5 全部要点、§6 验证套件、§7 UI（不含重复）。**先在 realme 上用测试按钮确认能响，再进 Phase 2。**
 - **Phase 2（重复）**：sidecar `recurrence` 字段、每日/每周下一次触发计算、取消整条 vs 取消单次语义。**Phase 2 进入前需单独做详细设计 + 评审**（关机跨多天：补发一次还是跳过？取消单次 vs 整条？跨时区/夏令时？），当前文档此部分仅为粗粒度占位。
 
-详见 `docs/plans/reminder-plan.md`。
+详见 `docs/plans/completed/reminder-plan.md`。
