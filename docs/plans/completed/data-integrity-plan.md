@@ -10,7 +10,8 @@
 > | 2026-11-30 | Yiyue + Claude | **真机验收（D-13）执行完毕**（11-27、11-30 两天，RMX3560／qa 包）：批次门槛四条按主通道全部满足；真机腿执行到本机可构造的全部，例外与不可构造项如实记在 §4／§5。新登记 TD-094（「移入主题」目标列表经重建后为空）、TD-095（软恢复提示在冷启动时可能丢失）、TD-096（主题归档文案设计／实现／用例三处不一致），**均未修，待用户裁定是否并入本批次**；设备通道备忘（run-as 读不了外部目录、adb backup、系统选择器走法）记入 §4 |
 > | 2026-12-01 | Yiyue + Claude | **验收缺陷修复（D-14）**：用户裁定「按照你的建议修复」后，TD-094／095／096 各一个提交（`607eb15`、`174a284`、`cc25407`），每条先写复现用例；JVM 366 → 382 / 0 / 0。**三条的真机回归未做**（修复时手机未连接），待补后回填 §4／§5 |
 > | 2026-12-02 | Yiyue + Claude | **D-14 真机回归通过**：装 `8308214` 构建的 qa 包，TD-094（8 条腿）、TD-095（回滚与提示 12/12）、TD-096 全过；§4／§5 回填，三条修复自此有真机依据 |
-> **_resume_**：新会话读本文件＋`docs/design/data-integrity-design.md` 即可续接。判据唯一源＝`docs/test-cases.md`；债务＝`docs/plans/debt-tracker.md`；需求修订＝`docs/specs.md` 第 17 章。工作分支 `batch1-data-integrity`。
+> | 2026-12-02 | Yiyue + Claude | **归档＋文档清理**（用户指示「按你的建议执行。移除过期和无用的文档和内容」）：本计划与评审记录 `arch-review-handoff.md` 移入 `completed/`；specs 103 的「清空成功 toast 指路」配套加注作废；五份过期交接件与计划校验报告删除——见 §4 同日第二条 |
+> **已归档（2026-12-02 自 `active/` 移入 `completed/`）**：D-01~D-14 全部完成——编码与文档随动（2026-11-26、27）、真机验收 D-13（11-27、11-30）、验收缺陷修复 D-14 与真机回归（12-01、12-02），JVM 382 / 0 / 0。推送、版本号与合并 main 由用户决定，不属于本计划的任务。批次二（TD-063~066「当前文档单点归属」）未立项，入口是 `docs/plans/debt-tracker.md`；判据唯一源＝`docs/test-cases.md`；设计＝`docs/design/data-integrity-design.md`。
 
 ## 0. 现状基线
 
@@ -99,9 +100,9 @@
 
   JVM 用例 270 → 366（净增 96：新增 9 个测试类共 92 例，`ExportFormatTest` 增 5 例，`EntryDeletionIntegrationTest` 与 `ArchiveRestoreDeduplicationTest` 重写为直调生产路径，删 3 例死函数用例）。实施与设计的出入见设计 §7。
 - **2026-11-27 文档随动**：`architecture.md`（§1~§4、§6~§12）、README、CHANGELOG（未发布段）、`test-cases.md` v1.3（11x 段 TC-110~126＋随动改写）、`debt-tracker.md` 结项登记（TD-057~089 状态、新登记 TD-090~092）、`specs.md` 两条就地注（需求 7、11——待用户确认）、设计 §7、本计划 §4/§5。
-- **偏离原计划**：① 评审交接文档 `arch-review-handoff.md` **未归档**——批次二（TD-063~066）尚未立项，仍是它的输入；已加进度注，留 `active/`。② 设计 §5 的「不做」项未做（TD-088② FileProvider 收窄）。③ 新发现并顺手处理：`EntryParser.decideRecovery` 在软恢复重写后已无调用方（连同 3 个只测它自己的用例删除）。
+- **偏离原计划**：① 评审交接文档 `arch-review-handoff.md` **未归档**——批次二（TD-063~066）尚未立项，仍是它的输入；已加进度注，留 `active/`（2026-12-02 已归档到 `completed/`，批次二的入口改为 `debt-tracker.md`）。② 设计 §5 的「不做」项未做（TD-088② FileProvider 收窄）。③ 新发现并顺手处理：`EntryParser.decideRecovery` 在软恢复重写后已无调用方（连同 3 个只测它自己的用例删除）。
 - **未完成**：D-13 真机验收（2026-11-26、27 均无设备连接）——**已于 2026-11-27、11-30 执行，见本节末条**；包级 `CLAUDE.md` 随动待用户同意（已随下条文档清理了结）。
-- **2026-11-27 文档清理**（用户指示「先更新相关文档，清理过期文档和内容。最后再真机验收」）：① 包级 `CLAUDE.md` 五份按该指示重写（主包、util、data、ui、test；根 `CLAUDE.md` 未动）——上条「待用户同意」自此了结；② 归档两份计划：`docs/plans/PLANS.md` → `completed/initial-scaffold-milestones-plan.md`，`active/topic-move-handoff.md` → `completed/topic-move-handoff.md`（其待办转入 debt-tracker）；③ 历史设计文档加修订指针或注（`design.md`、`topic-move`、`workspace-completion`、`note-detail-edit`、`export-format`、`td-015`、`td-051` 七份），`background/saf-poc-spike.md` 的代码描述按现行实现更新；④ specs 需求 7、11 两条就地注按该指示转正；⑤ `debt-tracker.md` 存量条目复核表；⑥ 源码过期注释修正（`TopicMoveDialogs.kt`、`Microcopy.kt`、`MainScreen.kt`）；⑦ README 构建要求与主包 README 随动。清理中登记 TD-093（SAF 写入协议断电安全的前提未验证：只补文档，不改代码）。
+- **2026-11-27 文档清理**（用户指示「先更新相关文档，清理过期文档和内容。最后再真机验收」）：① 包级 `CLAUDE.md` 五份按该指示重写（主包、util、data、ui、test；根 `CLAUDE.md` 未动）——上条「待用户同意」自此了结；② 归档两份计划：`docs/plans/PLANS.md` → `completed/initial-scaffold-milestones-plan.md`，`active/topic-move-handoff.md` → `completed/topic-move-handoff.md`（其待办转入 debt-tracker；该快照 2026-12-02 删除）；③ 历史设计文档加修订指针或注（`design.md`、`topic-move`、`workspace-completion`、`note-detail-edit`、`export-format`、`td-015`、`td-051` 七份），`background/saf-poc-spike.md` 的代码描述按现行实现更新；④ specs 需求 7、11 两条就地注按该指示转正；⑤ `debt-tracker.md` 存量条目复核表；⑥ 源码过期注释修正（`TopicMoveDialogs.kt`、`Microcopy.kt`、`MainScreen.kt`）；⑦ README 构建要求与主包 README 随动。清理中登记 TD-093（SAF 写入协议断电安全的前提未验证：只补文档，不改代码）。
 - **2026-11-27、11-30 真机验收（D-13）**：设备 RMX3560（Android 14，`14.0.0.932(CN01)`），全程用 qa 包；被测包＝2026-11-27 09:26 构建的 `Appendo-qa.apk`（含 `1e49faf`；其后触及源码的提交只有 `e54fbc0` 的纯注释改动，功能与 HEAD 相同）。证据在开发机 `D:/tmp/qa/out/evidence-log.md`（约 500 条，每条带时间；含脚本自身出错后的订正条），截图与备份件同目录；驱动脚本在 `D:/tmp/qa/`。结果：
   - **通过**：TC-001~009、012（冷启动腿）、014、020~022、044、050~057（055 已作废重写后的字面）、090、090b、093、093b、094、097、098、099b、099c、100~102（TC-102 的确认步两宿主都过；目标选择步经重建后对话框与流程步都在，但目标列表是空的——TD-094）、104（主界面与工作区的进程死亡腿）、105、110（界面腿①~⑤＋对话框「重选文件」「回退默认」两个出口）、111（③④⑤）、114（正常路径）、116（④⑤⑥）、117（双宿主，逐字节比对）、119、120（含日常包数据前后比对）、123、124、125。
   - **部分通过**：TC-013（真机增强腿）——回滚 18/18 次把主文件恢复到写前字节（含主文件被截成 0 字节的情形）；「已从备份恢复」提示 18 次只出现 4 次 → TD-095。
@@ -127,7 +128,7 @@
   `assembleDebug`／`assembleQa` 2026-12-01 在 `cc25407` 上重跑成功。
   - **真机回归未做**——修复时手机未连接（2026-12-02 已补，见下条）。当时待补的腿：TC-102 的目标选择步与同名指路步（两宿主 × uiMode 重建与进程死亡重拉）、TC-013 的提示（摆状态重拉、写入窗口内杀进程各若干次，期望每次都提示）、TC-097 主题侧归档框的布局。
   - **TD-096 取「按设计恢复两条正文」**：specs 102(g)／103 明文要求正文写明清空，另一个选项（在设计文档追加注、认可共用的中性正文）等于改需求。
-  - **遗留**：specs 103 的「清空成功 toast 指路」配套从未实现，补或作废待用户裁定（`debt-tracker.md` 文末）。
+  - **遗留**：specs 103 的「清空成功 toast 指路」配套从未实现，补或作废待用户裁定（`debt-tracker.md` 文末）——2026-12-02 用户裁定作废，specs 103 已加就地注。
   - **评审**（2026-12-01 18:12–18:18，单路子评审——代码评审角色；它所在的环境没有 shell，读的是四个提交触及的现行文件而不是 diff；其余视角由主会话对照代码自查）：三个问题（TD-094 恢复路径有无卡死／过期写回／正常流程行为变化，TD-095 有无仍会丢报或重报的路径与 `notice_*` 的顺序无关性，TD-096 的残留引用／主界面框回归／字面与文档一致性）均无必修项。一条低危观察：一个主题都没有时正常打开目标选择框会二次读盘（`MoveFlowRestoreEffect` 按空列表判定「列表不在」，读回的仍为空、不写回）——无界面影响，不改代码，已在 KDoc 记为已知取舍。
 
 - **2026-12-02 真机回归（D-14）**：手机连上后执行（RMX3560／Android 14，全程 qa 包）。装 `8308214` 构建的 `Appendo-qa.apk`（`adb install -r`，装机字节与本地 APK 的 sha256 相同；默认文件模式与 10 条测试数据保持）。结果三条全过：
@@ -140,6 +141,8 @@
 
   - 过程注：用户当场在用手机（08:59 微信、09:15 短信在前台），脚本随即中止、没有读它们的界面；此后脚本等连续 60 秒无触摸才接管屏幕，`drv.dump()` 改为前台不是 qa 包就不读界面树。两次「❌」是脚本期望串抄错（主界面归档框的「已收集的」、分享回执字面），按源码码点核对后改正复跑通过，证据日志有订正条。
   - 收尾：qa 包回到默认文件模式，测试目录与界面树临时文件已删，夜间模式 `custom_schedule`；日常包回归前后内部文件 5 项逐项相同、数据文件大小／哈希／修改时间不变。qa 包里新增的测试数据：空主题 `QA%Topic2`、`QA%Topic` 的一份额外归档。
+
+- **2026-12-02 文档清理**（用户指示「按你的建议执行。移除过期和无用的文档和内容」）：① specs 103 的「清空成功 toast 指路」配套加注作废（修订记录同步）；② 归档——本计划与评审记录 `arch-review-handoff.md`（删去已执行完毕的待办与失效的文件指引，保留发现、收敛表与裁定）移入 `completed/`；③ 删除五份过期件（git 有档）：`completed/topic-move-handoff.md`（2026-11-24 的会话快照，续接入口早已被取代、仍有效的两项已转录到 `debt-tracker.md`）、`completed/v1.3.x-microcopy-handoff.md`（批次 2026-11-11 豁免结案）、`completed/note-detail-edit-progress.md`（v1.0.1 的进度报告，功能 2026-06-03 已发布）、`completed/v1.2.1-techdebt-batch-report.md` 与 `completed/v1.2.2-review-fix-batch-report.md`（计划校验报告，任务清单 YAML 保留）；④ 过期状态订正：`background/saf-poc-spike.md` 的「本环境无设备」、`completed/note-detail-edit-plan.md` 与 `completed/reminder-plan.md` 补归档注、test-cases §9 两条已修复缺口压缩、`debt-tracker.md` 文末的遗留项回填；⑤ 被移动／删除文件的路径引用全部改指向现行位置。
 
 ## 5. 门禁台账（证据＝提交短哈希＋测试类或真机证据位置）
 
@@ -177,6 +180,6 @@
 | 3. 受影响面：TC-001、002、005、006、007、012、013、014、020、022、034、050、051、053、054、055、057、090、090b、093、097、099b、099c、100~105 | ✅ 满足（2026-11-30）：主通道全部通过，真机腿除 TC-103、TC-111① 之外全部执行；TC-013 的真机增强腿回滚通过、提示有缺陷（TD-095——2026-12-01 已修，2026-12-02 复验提示 12/12）；TC-034 已随 v1.6.0 退役，不计 |
 | 4. `assembleDebug` 与 `assembleQa` 成功；qa 包装机冷启冒烟（TC-120） | ✅ 满足：构建（2026-11-26）；装机冷启冒烟（2026-11-27） |
 
-**门槛之外的待裁定项**（不挡门槛，但合并 main 前应给结论）：TD-094、TD-095、TD-096 已于 2026-12-01 修复（D-14），2026-12-02 真机回归通过；specs 103「清空成功 toast 指路」的配套是否补或作废（见 `debt-tracker.md` 文末）；以及此前待裁定的两条真实笔记是否回写。
+**门槛之外的待裁定项**（不挡门槛，但合并 main 前应给结论）：TD-094、TD-095、TD-096 已于 2026-12-01 修复（D-14），2026-12-02 真机回归通过；specs 103「清空成功 toast 指路」的配套已于 2026-12-02 裁定作废（specs 103 就地注）；仍待用户裁定的只剩此前那两条真实笔记是否回写（见 `debt-tracker.md`「自 `topic-move-handoff.md` 转入的待办」）。
 
 **真机执行须知**：装 `Appendo/build/outputs/apk/qa/Appendo-qa.apk`；设备通道见 §4 的「设备通道备忘」（RMX3560 上 `run-as` 读不了外部私有目录，字节级证据走 `adb backup`；一般配方见 test-cases §0.2）；toast 以 logcat 的 `APPENDO_TOAST` 为事实源（TD-024）。

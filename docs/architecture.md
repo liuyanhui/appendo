@@ -34,6 +34,7 @@
 | 2026-11-30 | Claude | 架构评审批次一真机验收回填：§8.1 K12 补「覆盖安装不清授权」实测注、新登记 TD-094／095／096；§8.2 SAF 软恢复条加开发者注（提示不可靠，TD-095；README 未改）；§12 状态列按 2026-11-27、11-30 两天的执行更新，补设备通道说明（RMX3560 上 `run-as` 读不了外部私有目录、改走 `adb backup`；写入窗口内中断的配方） |
 | 2026-12-01 | Claude | 架构评审批次一验收缺陷修复同步（TD-094／095／096）：§4.2 读路径「已恢复」一格与新增的「提示归属」段；§6.4「已知缺口」改为「不保存项的重载／重推导」；§7 用例数 366→382；§8.1 待办段、§8.2 开发者注、§11 清单两条、§12 三行随动（修复后的真机回归待补） |
 | 2026-12-02 | Claude | 验收缺陷修复的真机回归回填：§8.1 与 §8.2 开发者注、§12 的 SAF 模式／归档／UI 状态保全／qa 包隔离／构建五行，把「待复验」改成通过（8 条腿、回滚与提示 12/12） |
+| 2026-12-02 | Claude | 路径随动（文档清理）：§7、§12 两处指向批次一计划的指针改指 `plans/completed/`（该计划已归档） |
 
 ---
 
@@ -487,7 +488,7 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 |---|---|---|
 | 纯 JVM 单测 | ✅ 主体（382 用例） | `EntryParserTest`、`CalendarEntryMapperTest`、`DuplicateHintThrottleTest`、`FileBasedMarkdownFileTest`（mock Context）、`FileRepositoryFirstLaunchTest`、`MarkdownParserTest`（parseMarkdownEntries 薄包装，K5 对应）、`ArchiveRestoreDeduplicationTest`、`EntryDeletionIntegrationTest`；v1.4~v1.6.1 增 `TopicMoveTransactionTest`、`TopicRepositoryTest`、`MoveOutcomeMappingTest`、`ArchiveOutcomeMappingTest`、`MultiSelectTest`、`SecondLevelEquivalenceTest`、`StateSaversTest`/`MoveFlowHolderRestoreTest`/`MoveRestoreDecisionTest`（状态保全纯核心）；**架构评审批次一（2026-11-26）增** `EntryParserIntegrityTest`、`FileBasedMarkdownFileIntegrityTest`、`SafMarkdownFileTest`（经 I/O 缝＋临时目录恢复件，覆盖写入协议与恢复判定全部分支）、`ArchiveTransactionTest`、`ShareIntakeTest`、`StorageAccessDecisionTest`、`FileRepositorySwitchTest`、`FileRepositoryStorageTest`、`EntryKeySaverTest`；`EntryDeletionIntegrationTest`／`ArchiveRestoreDeduplicationTest` 重写为直调生产路径，`ExportFormatTest` 补字符级出口检查；**验收缺陷修复（2026-12-01）增** `MoveRestoreDecisionTest` 的流程步补数 8 例、`SafMarkdownFileTest` 的回滚提示 5 例、`ArchiveOutcomeMappingTest` 的主题归档文案 3 例 |
 | Robolectric | ⚠️ 依赖已声明，当前环境跑不了（android-all jar 下载失败，TD-003） | FileBased 与 SAF 路径都用纯 JVM 覆盖（后者经 I/O 缝） |
-| Instrumented | ⚠️ 源集未建（`src/androidTest` 不存在） | 真实 provider 的行为（授权失效、各家文档选择器差异）与界面失效态靠 **qa 包真机手动验证**（清单见 `plans/active/data-integrity-plan.md` §3） |
+| Instrumented | ⚠️ 源集未建（`src/androidTest` 不存在） | 真实 provider 的行为（授权失效、各家文档选择器差异）与界面失效态靠 **qa 包真机手动验证**（清单见 `plans/completed/data-integrity-plan.md` §3） |
 
 原则：**新增逻辑优先落纯函数**（util 的 `object`），让它在纯 JVM 可测——这是 `EntryParser` 存在的直接原因；读不了 Android 的路径经可注入的 I/O 缝进 JVM（`SafDocumentIo` 是第一例）。
 
@@ -627,7 +628,7 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 
 ## 12. 验收手段（验收用）
 
-> "状态"列如实记录最近一次执行情况；"未执行"≠ 通过。架构评审批次一的真机验收已于 2026-11-27、11-30 执行（RMX3560／Android 14，qa 包），逐例结论与证据位置在 `plans/active/data-integrity-plan.md` §5。**设备通道说明**：这台 ROM 上 `run-as` 读不了外部私有目录（`Android/data/<包>/files`：Permission denied），默认文件、主题文档、归档件的字节级证据改走 `adb backup -noapk -f <文件> <qa 包名>`（应用须 debuggable；系统确认框点「备份我的数据」；备份后应用进程被杀）；`run-as` 对内部目录仍可读写。造不出只读的自定义目录文档（共享存储经 FUSE 忽略 `chmod`）。更多通道备忘见该计划 §4。
+> "状态"列如实记录最近一次执行情况；"未执行"≠ 通过。架构评审批次一的真机验收已于 2026-11-27、11-30 执行（RMX3560／Android 14，qa 包），逐例结论与证据位置在 `plans/completed/data-integrity-plan.md` §5。**设备通道说明**：这台 ROM 上 `run-as` 读不了外部私有目录（`Android/data/<包>/files`：Permission denied），默认文件、主题文档、归档件的字节级证据改走 `adb backup -noapk -f <文件> <qa 包名>`（应用须 debuggable；系统确认框点「备份我的数据」；备份后应用进程被杀）；`run-as` 对内部目录仍可读写。造不出只读的自定义目录文档（共享存储经 FUSE 忽略 `chmod`）。更多通道备忘见该计划 §4。
 
 | 验收对象 | 手段 | 状态 |
 |---|---|---|

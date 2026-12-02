@@ -18,14 +18,14 @@ test/java/com/yiyue31/android/appendo/
 ├── integration/
 │   └── EntryDeletionIntegrationTest.kt         — 条目删除端到端（真文件，直调生产 deleteEntry）
 ├── ui/
-│   ├── ArchiveOutcomeMappingTest.kt            — 归档二选一决策映射全组合
+│   ├── ArchiveOutcomeMappingTest.kt            — 归档二选一决策映射全组合＋主题侧确认框与成功提示文案
 │   ├── ArchiveRestoreDeduplicationTest.kt      — 归档恢复去重（直调生产 appendMissingEntries/restoreFromFile）
 │   ├── ChooseAppendToastTest.kt                — 重复内容追加 toast 旁注（防硬编码漂移）
 │   ├── EntryKeySaverTest.kt                    — EntryKey Saver round-trip（按 key 保全草稿归属与待删除条目）
 │   ├── MarkdownParserTest.kt                   — parseMarkdownEntries 包装器
 │   ├── MoveFlowHolderRestoreTest.kt            — 移入流程快照恢复
 │   ├── MoveOutcomeMappingTest.kt               — 移入/移出/转移决策映射全组合
-│   ├── MoveRestoreDecisionTest.kt              — 事务中断后恢复重推导
+│   ├── MoveRestoreDecisionTest.kt              — 事务中断后恢复重推导＋流程步过重建后的补数决策
 │   ├── MultiSelectTest.kt                      — 多选选中集维护纯函数
 │   ├── StateSaversTest.kt                      — Saver round-trip/损坏穷举
 │   ├── StorageAccessDecisionTest.kt            — 数据文件访问判定的决策表
@@ -42,13 +42,13 @@ test/java/com/yiyue31/android/appendo/
     ├── FileBasedMarkdownFileIntegrityTest.kt   — 按 key 的编辑/删除、批量追加、临时件命名与清理、initHeader 失败
     ├── FileBasedMarkdownFileTest.kt            — FileBasedMarkdownFile 真类（mock Context + 真 FS）
     ├── RefreshGuardTest.kt                     — 列表刷新守卫
-    ├── SafMarkdownFileTest.kt                  — SAF 写入协议与恢复判定（经 I/O 缝＋临时目录恢复件）
+    ├── SafMarkdownFileTest.kt                  — SAF 写入协议与恢复判定（经 I/O 缝＋临时目录恢复件）；回滚提示归属
     ├── SecondLevelEquivalenceTest.kt           — 秒级旧条目等价类（v1.4 前无 .SSS）
     ├── ShareIntakeTest.kt                      — 分享内容判定（文本/超长/仅文件/无效）
     └── TopicMoveTransactionTest.kt             — 组合事务六步编排/失败态矩阵
 ```
 
-（当前 33 个测试类、366 个用例，2026-11-27；清单随批次增长，权威口径见 `docs/architecture.md` §7 与 §12。）
+（当前 33 个测试类、382 个用例，2026-12-01；清单随批次增长，权威口径见 `docs/architecture.md` §7 与 §12。）
 
 ## 测试分类
 
@@ -62,7 +62,7 @@ test/java/com/yiyue31/android/appendo/
 ## 运行测试
 
 ```bash
-./gradlew :Appendo:testDebugUnitTest --rerun --max-workers=1   # JVM 单测（全量约 366 例）
+./gradlew :Appendo:testDebugUnitTest --rerun --max-workers=1   # JVM 单测（全量约 382 例）
 ./gradlew :Appendo:assembleDebug :Appendo:assembleQa            # 日常包与验收包
 ```
 

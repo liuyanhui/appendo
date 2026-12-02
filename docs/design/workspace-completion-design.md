@@ -9,6 +9,7 @@
 > | 2026-11-19 | Yiyue + Claude | **§12 修订追加——F1 标题行（16.D 修订注一落地，定稿）**：真机发现顶栏五槽挤压标题槽（名截断＋计数不渲染，用户目检确认）→用户裁定方案 c（三动作留顶栏零反转）→三视角评审 20 项（3 必修簇：计数闪烁回归防护/随动义务/行为规范六约束）→specs 修订注一定稿（用户裁定委托）→本节落地：TopicTitleRow（22sp onSurface 非交互/2 行 28 字容量已知限制）＋headerSlot 参数化随列表滚动＋MultiSelectTopBar contextName 两行标题＋titleCount/hasLoaded 独立计数（仅成功分支赋值）＋四态行为表＋scrollToItem(1) 随动＋空态 TITLE 行退役去重；§4.4/§4.5 就地注＋topic-move-design §22.1 就地注＋test-cases v1.1.2 三判据随动。聚焦工程评审后编码 |
 > | 2026-11-27 | Yiyue + Claude | **后续修订指针（架构评审批次一，不改前文）**：工作区的单条编辑由 `updateEntry(ts, newContent)`（按时间戳命中首条）改为按 `EntryKey`（时间戳＋内容）保存，草稿归属由 `lastEditedTs` 改为 `lastEditedKey`（specs 110）；`ArchiveRestore` 的恢复改为一次写入并下放 IO（§5 所述「零改动」已过时）。现行行为见 `../architecture.md` §3.2／§3.5／§6.4 |
 > | 2026-12-01 | Yiyue + Claude | **后续修订指针（TD-096，不改前文）**：§5.2 与 §7 词条表的两条确认框正文，本设计定稿后从未按字面落码——`6fc695a`（2026-11-18）起两路共用一句中性的「将备份主题「X」的 N 条。」，「归档并清空」那一路看不出会清空（2026-11-30 真机验收发现）。2026-12-01 按本设计落码：主题侧二选一框两路各一句、紧贴各自的按钮（`dlgTopicArchiveClearBody`／`dlgTopicArchiveOnlyBody`，字面同 §7；哪句配哪个按钮由 `topicArchiveBody` 定），提交 `cc25407`；主界面侧的二选一框不变。§7 表里的 `TOAST_TOPIC_CLEAR_GUIDE` 落码起就没有调用方，作为死常量删除——specs 103 的「清空成功 toast 指路」配套是否补、是否作废，待用户裁定 |
+> | 2026-12-02 | Yiyue + Claude | **后续修订指针（specs 103 配套作废，不改前文）**：用户裁定「清空成功 toast 指路」配套作废——§7 词条表里的 `TOAST_TOPIC_CLEAR_GUIDE` 已作为死常量删除（`cc25407`），不再补这条 toast；成功反馈仍只有 `toastTopicArchivedAndCleared` 一条，空主题可删的可发现性由主题页的副文案「空」承担。specs 103 已加就地注 |
 
 ## 1. 概述与需求映射
 
@@ -129,7 +130,7 @@ EntryListScreen 内部既有 `sortedByDescending` 两消费方天然同口径（
 | `dlgTopicArchiveOnlyBody(n, topic)` | 将备份主题「X」的 N 条（条目保留）。 |
 | `toastTopicArchivedAndCleared(name)` | 已备份并清空主题「X」，可在归档管理查看 |
 | `toastTopicArchived(name)` | 已备份主题「X」 |
-| `TOAST_TOPIC_CLEAR_GUIDE` | 已清空，可删除空主题 |
+| `TOAST_TOPIC_CLEAR_GUIDE` | 已清空，可删除空主题（从未接线，2026-12-01 删除；配套作废，见修订记录 2026-12-02） |
 | `TOAST_TOPIC_DELETE_GUIDE` | 清空主题后方可删除 |
 | `toastAppendedToTopic(name)` | 已追加到「X」 |
 | `dlgBatchDeleteBody(n)` | 将删除所选 N 条条目。 |
