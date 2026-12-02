@@ -460,3 +460,4 @@ resolveShareContent(action: String?, text: String?, hasStream: Boolean): ShareCo
 ### 7.2 验收缺陷修复（2026-12-01 追加；不改前文）
 
 - **TD-095（回滚提示的归属）**：取 §7.1 所列两个方向里的前者。`SafMarkdownFile` 在回滚完成时于进程内记一笔「有回滚没告知」（`unreportedRecovery`），新增 `ReadResult.takeRecoveryNotice()`——列表刷新经它取提示：本次读完成了回滚、或此前有一次没被带走 → 提示，取到即清。§3.8 里 `refreshEntryCount` 只看 `result.recovered` 的写法随之改掉。与设计的出入补记一条：§4 的测试设计只钉存储层的恢复逻辑、没钉「界面一定提示」，这次补的 5 例（`SafMarkdownFileTest.notice_*`）钉在同一个进程内标志上，覆盖「回滚由另一次读完成」「写路径上的回滚」「拒绝回滚／回写失败不记提示」；界面那一行映射（`refreshEntryCount` 经 `takeRecoveryNotice()` 取）仍是读码核对。提交 `174a284`；修复后的真机回归待补（计划 §5）。
+- **2026-12-02 真机回归**：写入窗口内杀进程 3 次、人为摆出中断状态冷启动 6 次、分享接收走写路径 3 次，回滚与提示均 12/12（计划 §4／§5）。上条「待补」自此了结。
