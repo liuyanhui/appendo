@@ -1,0 +1,2 @@
+# 测试子项目的 shell 脚本必须保持 LF：本机 core.autocrlf=true，全新检出时会把它们转成 CRLF，bash 会报 $'\r'
+qa/**/*.sh text eol=lf

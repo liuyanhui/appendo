@@ -1,3 +1,7 @@
+# 未发布
+
+- **测试**：建立测试子项目 `qa/`——用例与判据 `qa/test-cases.md`（原 `docs/test-cases.md`，内容不变）与真机验收资产（驾驭库、批次一的验收与回归脚本 64 份、发布核对脚本 3 份）从仓库外的本机目录收进版本管理；新增用例目录工具 `qa/tools/tc_index.py`（校验 ID 重复与悬空引用、按级别生成门禁清单）与免真机自检 `qa/lib/selftest.py`；造数脚本改名 `qa/lib/seed-topics.sh`，缺省只注入 qa 包。操作手册见 `qa/README.md`。应用代码未动
+
 # 1.6.2 - 2026-12-02
 
 > 范围：2026-11-25 四角色架构设计评审的落地批次一。需求修订见 `docs/specs.md` 第 17 章（108~112）；设计与计划见 `docs/design/data-integrity-design.md`、`docs/plans/completed/data-integrity-plan.md`。真机验收已于 2026-11-27、11-30 执行（RMX3560／Android 14，qa 包；逐例结论见计划 §5）；验收发现的三条缺陷（TD-094／095／096）已于 2026-12-01 修复，2026-12-02 真机回归通过。

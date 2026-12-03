@@ -232,7 +232,7 @@
 - **已完成（自动化/脚本轨，真机 RMX3560）**：
   - 全量单测 `--max-workers=1` 复跑 **249/0/0/2** ✓＋assembleDebug ✓＋装机 ✓；
   - **T-25 本地 smoke 补做** ✓：主题页→AI 工作区→返回（路由/接线零断裂；徽标可见）；
-  - **(t) 造数脚本落库** ✓：`scripts/t27-seed-topics.sh`（可重放；seed/clean 两模式）——**配方 A 降级**：realme FUSE 拒 run-as 访问外部 Android/data（probe 在案），改经**内部 files/topics 候选目录**注入（candidateTopicDirs 双目录合并扫描天然消费；分家场景同款语义）；已执行 10 主题×30 条，主题页合并显示 11 个 ✓；
+  - **(t) 造数脚本落库** ✓：`qa/lib/seed-topics.sh`（可重放；seed/clean 两模式）——**配方 A 降级**：realme FUSE 拒 run-as 访问外部 Android/data（probe 在案），改经**内部 files/topics 候选目录**注入（candidateTopicDirs 双目录合并扫描天然消费；分家场景同款语义）；已执行 10 主题×30 条，主题页合并显示 11 个 ✓；
   - **读失败如实呈现真机轨** ✓：`run-as chmod 000 files/topics/seed1.md`（内部 ext4 非 FUSE，chmod 成功）→工作区呈「读取失败，请重试」＋重试钮→恢复 644→重试自愈载入 30 条（T-25 评估项真机落证；101(c) chmod 注入通道打通）；
   - **深链 101(a) 部分** ✓：冷启带 ts→直达所在主题工作区（seed5）＋scrollToItem 定位条目卡 ✓；**门控** ✓：工作区在栈顶时另一 ts 深链→丢弃不跳不弹错、滚动位置保持；
   - 截图证据：D:/tmp/t27_01~11（主机侧临时目录，随验收归档说明）。

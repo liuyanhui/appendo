@@ -14,7 +14,7 @@
 | 2026-12-01 | Yiyue + Claude | **验收缺陷修复随记**（不改前文）：追加 §7.2——§7.1 所记「设计没覆盖的一处」（TD-095）已按「提示与谁完成回滚解耦」修复；TD-094、TD-096 的修复不属本设计，见 `debt-tracker.md` 文末 |
 | 2026-12-02 | Yiyue + Claude | **归档随记（不改前文）**：批次一计划与评审记录归档到 `completed/`，状态行补验收缺陷修复的真机回归（2026-12-02 通过）；路径指针随动 |
 
-**权威输入**：specs 第 17 章（需求）＞ `debt-tracker.md` TD-057~089（缺陷事实）＞ `docs/architecture.md` §3/§4（现状）＞ `docs/test-cases.md` v1.2.2（判据）＞ `CODINGRULES.md`（编码纪律）。
+**权威输入**：specs 第 17 章（需求）＞ `debt-tracker.md` TD-057~089（缺陷事实）＞ `docs/architecture.md` §3/§4（现状）＞ `qa/test-cases.md` v1.2.2（判据）＞ `CODINGRULES.md`（编码纪律）。
 
 **范围冻结**：只覆盖 handoff §4「批次一」清单 1~8。批次二（TD-063~066「当前文档单点归属」）与 TD-082/083/086/087 不进本设计。设计中新发现的问题二分处理：与在改模块同链且不改需求的，顺手修并标「顺带」；其余登记不修（§5）。
 
@@ -448,7 +448,7 @@ resolveShareContent(action: String?, text: String?, hasStream: Boolean): ShareCo
 | §3.5 写入协议 | 「写主文件（尽力 fsync）」；三态的说法没写前提 | 落码与设计一致（`sync` 失败被忽略）。2026-11-27 文档清理时补记前提与残余 | 三态论证默认第 3 步主文档已落盘。`sync` 不生效的 provider（经管道或代理描述符承接写入）上，标记删除后断电，主文档可能停在旧内容或半写状态，且没有标记可回滚；进程被杀不受影响。登记 TD-093，`background/saf-poc-spike.md` 补问 |
 | §6 第 3 点 | 目录说明 `CLAUDE.md` 的随动更新，收尾时单独请示 | 2026-11-27 经用户同意后重写主包、util、data、ui、test 五份；根 `CLAUDE.md` 未动 | — |
 
-各 TC-ID 与测试类的对应见 `docs/test-cases.md` v1.3 §8d；执行台账见计划 §5。
+各 TC-ID 与测试类的对应见 `qa/test-cases.md` v1.3 §8d；执行台账见计划 §5。
 
 ### 7.1 真机验收结果（2026-11-30 追加；不改前文）
 

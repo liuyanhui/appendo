@@ -30,3 +30,8 @@ local.properties
 # OS
 Thumbs.db
 observe-logs/
+
+# qa/ test sub-project: local artifacts (evidence, .ab backups, logs, state, SAF fixtures).
+# They may contain the user's on-device content - never commit them.
+qa/out/
+__pycache__/

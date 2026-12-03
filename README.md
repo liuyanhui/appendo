@@ -52,6 +52,8 @@ git clone https://github.com/yiyue31/appendo.git && cd appendo
 
 代码结构与模块地图见 [docs/architecture.md](./docs/architecture.md)（开发者唯一权威源）；需求 [docs/specs.md](./docs/specs.md)、流程规范 [CLAUDE.md](./CLAUDE.md)、编码规范 [CODINGRULES.md](./CODINGRULES.md)。
 
+测试子项目 [`qa/`](./qa/)：用例与验收标准 [`qa/test-cases.md`](./qa/test-cases.md)；真机验收脚本、发布核对脚本与驾驭库见 [`qa/README.md`](./qa/README.md)。
+
 ## 已知约束与数据安全说明
 
 - **外部编辑器直编 `Appendo.md` 不支持**（内容有零宽空格隔离防误切条目；复制/分享已自动剥离，输出干净）；主题/归档文件同存应用私有目录，不经文件管理器直取

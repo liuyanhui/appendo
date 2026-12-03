@@ -5,7 +5,7 @@
 > 2. **评审（review）**：作为代码评审依据——用 §3/§4 的不变量与 §11 的清单核对改动；
 > 3. **验收**：作为功能验收依据——用 §12 的验收手段逐项验证。
 >
-> 因此本文是"现在的系统长什么样"的**唯一权威来源**，人与 AI 共用（AI 不另设架构文档）；内容须与代码一致，不一致时以代码为准并**回头修订本文**；只写"是什么、为什么"，不写过程史（历史见 [design.md](./design.md)、[design/](./design/)、[specs.md](./specs.md)）；结论可核验（引用 `文件#符号`，不引行号）。图表用 Mermaid 表达（GitHub/GitLab 原生渲染；VS Code 预览需较新版本或 Mermaid 插件）。
+> 因此本文是"现在的系统长什么样"的**唯一权威来源**，人与 AI 共用（AI 不另设架构文档）；内容须与代码一致，不一致时以代码为准并**回头修订本文**；只写"是什么、为什么"，不写过程史（历史见 [design.md](./design.md)、[design/](./design/)、[specs.md](./specs.md)）；结论可核验（引用 `文件#符号`，不引行号）。图表用 Mermaid 表达（GitHub/GitLab 原生渲染；VS Code 预览需较新版本或 Mermaid 插件）；交互式全景与批次二改动可视化见单文件附图 [architecture-map.html](./architecture-map.html)（非权威源，以本文为准）。
 
 **编号图例**（正文引用的内部编号体系）：
 
@@ -14,7 +14,7 @@
 | `TD-xxx` | 技术债编号 | [plans/debt-tracker.md](./plans/debt-tracker.md) |
 | `K-x` | 代码级已知问题 | 本文 §8.1 |
 | `specs NNN` | 需求/修订条款号 | [specs.md](./specs.md) 对应条目（正文引用处均附内容摘要） |
-| `TC-xxx` | 测试用例编号 | [test-cases.md](./test-cases.md) |
+| `TC-xxx` | 测试用例编号 | [test-cases.md](../qa/test-cases.md) |
 | 批次案号（如 `N-4`、`F1`、`C-1`） | 某版本质量/修缮批次内的案例号 | 对应批次的设计/计划文档（正文随文标注） |
 
 ## 修订记录
@@ -36,6 +36,8 @@
 | 2026-12-02 | Claude | 验收缺陷修复的真机回归回填：§8.1 与 §8.2 开发者注、§12 的 SAF 模式／归档／UI 状态保全／qa 包隔离／构建五行，把「待复验」改成通过（8 条腿、回滚与提示 12/12） |
 | 2026-12-02 | Claude | 路径随动（文档清理）：§7、§12 两处指向批次一计划的指针改指 `plans/completed/`（该计划已归档） |
 | 2026-12-02 | Claude | v1.6.2 发布：版本 1.6.1／14 → 1.6.2／15（qa 包 1.6.2-qa）；§12 增「归档删除」一行（TC-023 首次真机通过），「单元回归」「构建」两行补发布前的重跑 |
+| 2026-12-03 | Claude | 建立测试子项目 `qa/`：用例文件 `docs/test-cases.md` → `qa/test-cases.md`（图例 TC-xxx 指向随动），真机驾驭库、批次一验收脚本与发布核对脚本自仓库外收进版本管理；§7 表增「真机验收（qa 包）」「正式包核对」两行并补两条命令；§10「加新测试」拆成 JVM／真机两行；§12 设备通道说明补指向 `qa/`。应用代码未动 |
+| 2026-12-03 | Claude | 头部增交互式可视化附图指针 [architecture-map.html](./architecture-map.html)（非权威源，覆盖全景、八条链路、批次二改动影响图与测试子项目视图） |
 
 ---
 
@@ -489,15 +491,19 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 |---|---|---|
 | 纯 JVM 单测 | ✅ 主体（382 用例） | `EntryParserTest`、`CalendarEntryMapperTest`、`DuplicateHintThrottleTest`、`FileBasedMarkdownFileTest`（mock Context）、`FileRepositoryFirstLaunchTest`、`MarkdownParserTest`（parseMarkdownEntries 薄包装，K5 对应）、`ArchiveRestoreDeduplicationTest`、`EntryDeletionIntegrationTest`；v1.4~v1.6.1 增 `TopicMoveTransactionTest`、`TopicRepositoryTest`、`MoveOutcomeMappingTest`、`ArchiveOutcomeMappingTest`、`MultiSelectTest`、`SecondLevelEquivalenceTest`、`StateSaversTest`/`MoveFlowHolderRestoreTest`/`MoveRestoreDecisionTest`（状态保全纯核心）；**架构评审批次一（2026-11-26）增** `EntryParserIntegrityTest`、`FileBasedMarkdownFileIntegrityTest`、`SafMarkdownFileTest`（经 I/O 缝＋临时目录恢复件，覆盖写入协议与恢复判定全部分支）、`ArchiveTransactionTest`、`ShareIntakeTest`、`StorageAccessDecisionTest`、`FileRepositorySwitchTest`、`FileRepositoryStorageTest`、`EntryKeySaverTest`；`EntryDeletionIntegrationTest`／`ArchiveRestoreDeduplicationTest` 重写为直调生产路径，`ExportFormatTest` 补字符级出口检查；**验收缺陷修复（2026-12-01）增** `MoveRestoreDecisionTest` 的流程步补数 8 例、`SafMarkdownFileTest` 的回滚提示 5 例、`ArchiveOutcomeMappingTest` 的主题归档文案 3 例 |
 | Robolectric | ⚠️ 依赖已声明，当前环境跑不了（android-all jar 下载失败，TD-003） | FileBased 与 SAF 路径都用纯 JVM 覆盖（后者经 I/O 缝） |
-| Instrumented | ⚠️ 源集未建（`src/androidTest` 不存在） | 真实 provider 的行为（授权失效、各家文档选择器差异）与界面失效态靠 **qa 包真机手动验证**（清单见 `plans/completed/data-integrity-plan.md` §3） |
+| Instrumented | ⚠️ 源集未建（`src/androidTest` 不存在） | 真实 provider 的行为（授权失效、各家文档选择器差异）与界面失效态靠 **qa 包真机验证**（见下「真机验收」行；清单见 `plans/completed/data-integrity-plan.md` §3） |
+| 真机验收（qa 包） | ✅ 脚本化——测试子项目 `qa/` | 只有在设备上才成立的判据：真实 provider 的授权失效、系统文件选择器、软恢复、进程死亡。用例与判据的唯一权威源是 `qa/test-cases.md`；驾驭库 `qa/lib/`，按批次归档的验收脚本 `qa/suites/`。操作手册与红线见 [`qa/README.md`](../qa/README.md) |
+| 正式包核对 | ✅ `qa/release/` | 发布门槛里操作**正式包**的部分：升级前只读备份、覆盖安装、TC-001 装机冷启冒烟、升级后数据逐字节比对（[`qa/release/README.md`](../qa/release/README.md)） |
 
 原则：**新增逻辑优先落纯函数**（util 的 `object`），让它在纯 JVM 可测——这是 `EntryParser` 存在的直接原因；读不了 Android 的路径经可注入的 I/O 缝进 JVM（`SafDocumentIo` 是第一例）。
 
-**发布形态**：debug APK（无 release 配置）。另有 `qa` 构建类型——与 debug 同源，包名加 `.qa` 后缀、应用名「Appendo QA」，与日常包并存。真机验收一律装 qa 包，不碰日常数据；文件级断言用 `run-as com.yiyue31.android.appendo.qa`。
+**发布形态**：debug APK（无 release 配置）。另有 `qa` 构建类型——与 debug 同源，包名加 `.qa` 后缀、应用名「Appendo QA」，与日常包并存。真机验收一律装 qa 包，不碰日常数据；文件级断言用 `run-as com.yiyue31.android.appendo.qa`（这台验收机上读外部私有目录被拒，改走 `adb backup`，见 §12）。
 
 ```bash
 ./gradlew :Appendo:testDebugUnitTest --rerun --max-workers=1   # 单元测试
 ./gradlew :Appendo:assembleDebug :Appendo:assembleQa            # 日常包与验收包
+python -I qa/tools/tc_index.py check                            # 用例目录校验：ID 重复、表列不齐、悬空引用
+python -I qa/lib/selftest.py                                    # qa/ 驾驭库的免真机自检
 ```
 
 ## 8. 已知问题与约束
@@ -582,7 +588,8 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 | 主题/移入/移出/转移 | §3.5 | `TopicMoveTransaction`＋`ui/MoveFlow` |
 | 归档/恢复/清空 | §3.5＋§4.2 | `util/ArchiveTransaction`＋`ArchiveRepository`＋`ui/ArchiveFlow`/`ui/ArchiveRestore` |
 | 对话框/多选状态保全 | §6.4 | `ui/StateSavers`/`ui/SafeFocus` |
-| 加新测试 | §7 | `src/test/` 对应包 |
+| 加 JVM 单元测试 | §7 | `src/test/` 对应包 |
+| 加真机用例／验收脚本 | §7、§12 | 先在 `qa/test-cases.md` 登记用例，脚本放 `qa/suites/`（流程见 `qa/README.md`） |
 | **review 一个改动** | §11 | 按改动面过评审清单 |
 | **验收一个功能** | §12 | 单测 + 真机验证要点 |
 
@@ -629,7 +636,7 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 
 ## 12. 验收手段（验收用）
 
-> "状态"列如实记录最近一次执行情况；"未执行"≠ 通过。架构评审批次一的真机验收已于 2026-11-27、11-30 执行（RMX3560／Android 14，qa 包），逐例结论与证据位置在 `plans/completed/data-integrity-plan.md` §5。**设备通道说明**：这台 ROM 上 `run-as` 读不了外部私有目录（`Android/data/<包>/files`：Permission denied），默认文件、主题文档、归档件的字节级证据改走 `adb backup -noapk -f <文件> <qa 包名>`（应用须 debuggable；系统确认框点「备份我的数据」；备份后应用进程被杀）；`run-as` 对内部目录仍可读写。造不出只读的自定义目录文档（共享存储经 FUSE 忽略 `chmod`）。更多通道备忘见该计划 §4。
+> "状态"列如实记录最近一次执行情况；"未执行"≠ 通过。架构评审批次一的真机验收已于 2026-11-27、11-30 执行（RMX3560／Android 14，qa 包），逐例结论与证据位置在 `plans/completed/data-integrity-plan.md` §5。**设备通道说明**：这台 ROM 上 `run-as` 读不了外部私有目录（`Android/data/<包>/files`：Permission denied），默认文件、主题文档、归档件的字节级证据改走 `adb backup -noapk -f <文件> <qa 包名>`（应用须 debuggable；系统确认框点「备份我的数据」；备份后应用进程被杀）；`run-as` 对内部目录仍可读写。造不出只读的自定义目录文档（共享存储经 FUSE 忽略 `chmod`）。更多通道备忘见该计划 §4。**驾驭库与验收脚本在测试子项目 `qa/`**（[`qa/lib`](../qa/lib/)、[`qa/suites`](../qa/suites/)）——设备通道的差异封装在驾驭库里（`abk.py` 走 `adb backup`，`drv.runas` 读写内部目录），操作手册见 [`qa/README.md`](../qa/README.md)。这批脚本 2026-12-03 收进仓库后**尚未在真机上重跑**，首次实跑随下一个批次的验收进行。
 
 | 验收对象 | 手段 | 状态 |
 |---|---|---|

@@ -247,7 +247,7 @@ release 构建不可用（`Appendo/build.gradle.kts:21-24` 引用从未入库的
 | ENG-9 `saveFileUri` 的 `takePersistableUriPermission` 无异常路径，且排在 `apply()` 之后 | 低 | **已核实**。`data/FileRepository.kt:76-86`；三个调用点 `ui/MainScreen.kt:375/388/402` 均无 try | 新；与 A4 同族（崩溃重启后走 A4 的静默回退） | 可后置 |
 | ENG-10 `ISOLATION_MARKER` 以不可见字面量内嵌源码 | 低 | **已核实**。`util/EntryParser.kt:34` 字节为 `e2 80 8b`。工程师担心的「被清成空串」有测试护栏：`ExportFormatTest.kt:13` 用 `'\u200B'`，`EntryParserTest.kt:17` 用 `ISOLATION_MARKER.first()` | 新 | 可后置（卫生） |
 | ENG-11 FileProvider 暴露范围宽于所需 | 低 | **已核实**。`Appendo/src/main/res/xml/file_paths.xml:5-6`；唯一消费方 `ui/MainScreen.kt:1296` | 新 | 可后置（卫生） |
-| （第 5 题附带）分享文件时写入的是 URI 字符串，不是文件内容 | 未定级 | **已核实**。`ShareReceiverActivity.kt:157-164`。`docs/specs.md:51` 只写「文本或链接」，未覆盖文件；`docs/test-cases.md:96` 的 TC-055 把现行为钉为 P2 | 新 | 产品问题，待裁定（10.5-5） |
+| （第 5 题附带）分享文件时写入的是 URI 字符串，不是文件内容 | 未定级 | **已核实**。`ShareReceiverActivity.kt:157-164`。`docs/specs.md:51` 只写「文本或链接」，未覆盖文件；`qa/test-cases.md:96` 的 TC-055 把现行为钉为 P2 | 新 | 产品问题，待裁定（10.5-5） |
 
 小结：11 条事实全部站得住；ENG-5 的整改建议因前提错误不采纳；ENG-3（即 B5）建议升级。工程师未读 `debt-tracker.md`，各条「是否登记」由主评审员补核，见 10.4。
 
@@ -341,7 +341,7 @@ release 构建不可用（`Appendo/build.gradle.kts:21-24` 引用从未入库的
 
 - **裁定**（「同意，继续吧」）：10.5 的 1~6 全部按主评审员建议——B1 采纳架构师轻方案；SAF 启动期改弹框（需求变更）；B5 升为应修并入批次一；时间戳单调策略保留（只修时区冻结与 TD-034 截断，「毒丸」登记已知约束）；分享「文件」改为拒绝并提示；最终收敛表全表同意。
 - **补登记的一条存疑项**：TD-061——失效对话框「重选文件」复用新建文档契约（`ui/MainScreen.kt:371-373,1018`），可能清空所选文件；资深测试在 §5 点名未能确认，未实测。
-- **已登记**：`docs/plans/debt-tracker.md` 新增 TD-057~089（33 条）；`docs/test-cases.md` v1.2.2（§10 登记评审应补项，用例本体待 specs 确认后追加）。
+- **已登记**：`docs/plans/debt-tracker.md` 新增 TD-057~089（33 条）；`qa/test-cases.md` v1.2.2（§10 登记评审应补项，用例本体待 specs 确认后追加）。
 - **需求修订草案**：`docs/specs.md` 第 17 章（108~112，修订需求 1/10/22/24/34/36/76/97(b)/102(a)）——待多角色评审与用户确认。
 - **后续**：specs 确认 → 批次一设计与计划 → 编码。
 - **specs 第 17 章评审（2026-11-25 下午）**：产品经理子评审完成（9 项：1 必修、6 应补、2 可后置，已全部落入草案）；架构师子评审约一小时内三次撞输出上限、未出报告，已停；用户视角一路未跑（由用户确认时把关）。修订后草案待用户确认。

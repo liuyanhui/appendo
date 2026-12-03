@@ -8,7 +8,7 @@
 docs/specs.md            需求（追加式，最高权威）
 docs/design.md ＋ docs/design/  设计（需求的技术具体化，追加式；系统级/特性级）
 docs/plans/              计划（active/ 进行中 → completed/ 已完成，归档时在文件内记录完成日期）
-docs/test-cases.md       用例与判据唯一权威源（批次计划只引用 TC-ID 不复制）
+qa/                     测试子项目：用例与判据唯一权威源 qa/test-cases.md（批次计划只引用 TC-ID 不复制）；真机验收脚本与门禁工具，手册 qa/README.md
 docs/architecture.md     架构现状（开发者唯一权威源）
 docs/plans/debt-tracker.md  技术债
 ```
@@ -34,7 +34,7 @@ docs/plans/debt-tracker.md  技术债
 2. **设计** — 模块/数据模型/接口/选型 → `design.md` 或 `design/<特性>-design.md`（用户确认）；可多方案供选
 3. **计划** — 任务拆分/依赖/优先级/验收 → `docs/plans/`；以设计为主要参考
 4. **编码** — 按计划执行；遵循既有风格；写必要测试；新依赖需说明理由并经用户确认
-5. **测试** — 按 `test-cases.md` 双门槛（批次 §0.3.1＋发布 §0.3.2）执行；不满足则回 3 循环
+5. **测试** — 按 `qa/test-cases.md` 双门槛（批次 §0.3.1＋发布 §0.3.2）执行；不满足则回 3 循环
 6. **总结** — 新规则/经验更新本文档；遗留债务入 `debt-tracker.md`
 
 异常回退：需求不明确→停编码问用户（必要时回 1）；设计缺陷→回 2 修订经确认再进 3；测试发现设计不合理→回 2。
@@ -45,5 +45,5 @@ docs/plans/debt-tracker.md  技术债
 
 ## 任务完成检查
 
-- **文档更新评估**（提交前完成）：`CLAUDE.md`、`specs.md`、`design/`、`architecture.md`（数据协议/完整性语义改动**必须**同步）、`README.md`、`CHANGELOG.md`、`test-cases.md`（用例增删/分级/状态变更必须同步）
+- **文档更新评估**（提交前完成）：`CLAUDE.md`、`specs.md`、`design/`、`architecture.md`（数据协议/完整性语义改动**必须**同步）、`README.md`、`CHANGELOG.md`、`qa/test-cases.md`（用例增删/分级/状态变更必须同步）
 - **强制测试**：编码完成必须过单元＋功能测试（真机或模拟器），通过才能提交

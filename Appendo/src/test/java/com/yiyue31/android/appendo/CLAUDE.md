@@ -66,7 +66,7 @@ test/java/com/yiyue31/android/appendo/
 ./gradlew :Appendo:assembleDebug :Appendo:assembleQa            # 日常包与验收包
 ```
 
-> 本环境 Robolectric 不可用（SSL 无法下载 android-all jar），`src/androidTest` 源集也没有建。做法：FileBased 路径用纯 JVM＋`mock<Context>()`＋真实临时文件；SAF 路径经可注入的 I/O 缝（`util/SafDocumentIo`）在 JVM 上测算法与失败分支；界面与真实 provider 的行为（授权失效、各家文档选择器差异）靠 **qa 包真机手动验证**（`assembleQa`，包名加 `.qa` 后缀，不碰日常数据；清单见 `docs/test-cases.md` 与批次计划）。
+> 本环境 Robolectric 不可用（SSL 无法下载 android-all jar），`src/androidTest` 源集也没有建。做法：FileBased 路径用纯 JVM＋`mock<Context>()`＋真实临时文件；SAF 路径经可注入的 I/O 缝（`util/SafDocumentIo`）在 JVM 上测算法与失败分支；界面与真实 provider 的行为（授权失效、各家文档选择器差异）靠 **qa 包真机手动验证**（`assembleQa`，包名加 `.qa` 后缀，不碰日常数据；清单见 `qa/test-cases.md` 与批次计划）。
 
 ## 编码规范
 
