@@ -379,3 +379,29 @@ JVM 366 → 382 / 0 失败 / 0 跳过（TD-094 ＋8、TD-095 ＋5、TD-096 ＋3�
 **遗留（未动，待用户裁定）**：specs 103 把「清空成功 toast 指路（『已清空，可删除空主题』类）」列为批量清理的配套，工作区补全设计 §7 也列了这条常量，但它从未接线——主题侧「归档并清空」的成功反馈只有归并的一条「已备份并清空主题「X」，可在归档管理查看」，不提示空主题可删（主题页上空主题的副文案「空」承担这处可发现性）。本次只删了死常量；补这条指路、还是在 specs 加注作废，是产品取舍。建议后者（单条 toast 原则，且已有「空」副文案）。
 
 **裁定（2026-12-02）**：用户指示「按你的建议执行」——作废。specs 103 已加就地注，工作区补全设计 §7 词条表加注；不补这条 toast，成功反馈仍只有「已备份并清空主题「X」，可在归档管理查看」一条。
+
+---
+
+## 架构评审批次二「当前文档单点归属与存储重构」 — 结项登记（2026-12-07）
+
+> 设计 `docs/design/batch2-refactor-design.md`（v0.2，2026-12-04 三方评审修订、2026-12-07 用户定稿——§13 Q1~Q6 全按建议）；计划 `docs/plans/active/batch2-refactor-plan.md`；分支 `batch2-refactor`，S1~S8 每步独立提交、全量 JVM 先绿后进（382 → 433 / 0 / 0 / 37 类）。真机受影响面回归（计划 S10）待执行——本节只登记代码与 JVM 落地；上文各条原文不改，状态以本节为准。
+
+**已修（代码落地＋JVM 覆盖）**
+
+| TD | 落地 | 提交 |
+|---|---|---|
+| TD-063（余项）＋TD-064 | 写后通知收口到句柄：`BaseMarkdownFile` 构造参数 `onWritten`＋单点 `notifyWritten()`（runCatching 隔离，回调异常不逆转写结果）；`openCurrentDocument(context, repository, config)` 成唯一取用点并注入 `setFileLastModified`——主源码该键的调用方只剩取用点一处；9 处手工刷新调用全拆（MainScreen 6、工作区 1、归档恢复 1、分享 1），三处「清键＋显式刷新」保持不动 |`5dd081b`（S7） |
+| TD-065 ②③ | `CoroutineScope.executeMove` 返 `Job?`（launch 前同步防重入与动词校验、发起时捕获 useSaf 与 targetName（Δ3）、**取消不复位 executing** 守 TD-051、firstMoveGuide 异常隔离）＋`reconcileAfterReload` 四步对账纯函数（含 KEEP_RETRY 格）；两宿主接线；`MultiSelectTopBar.onMoveIn` 改可空缺省。①（状态收类）维持后置裁定 |`865aeb5`（S8） |
+| TD-066 ① | `BaseMarkdownFile` 模板基类：5 个读—改—写算法＋append/readAll 只写一遍，锁收口 final 模板方法，子类只剩 `*Locked` 协议钩子；SAF `readForWrite` 恢复不了时短路（不多调一次主文件读） |`d961b1c`（S4） |
+| TD-066 ② | `appendEntry`／`readAllWithStatus` 的危险默认实现删除、改抽象成员 |`c1aaa8c`（S1） |
+| TD-066 ③ | `existsCheckDefinitive` 删除；`documentIdentity`（`file:`/`saf:` 命名空间）＋`readExistingOrNull` 中性契约；事务步骤 ⓪③ 改写——护栏多认「两个 SAF 句柄同 URI」（Δ5 防御） |`9e0c72a`（S5） |
+| TD-066 ④ | 分享入口失效分支合流到唯一取用点＋显式传默认 `StorageConfig`（消除清配置后并发切换的目标漂移竞态）；`MarkdownFileFactory` 收窄 `internal` 且 `onWritten` 无缺省值 |`5dd081b`（S7） |
+| TD-066 ⑤ | `FileBasedDocumentIo` 9 原语（`createTemp`＋`writeAndSync` 拆分，缝对实现类零反向依赖）；`FileBasedMarkdownFile` 与 `ArchiveTransaction.run` 去 `context`（归档事务自此不依赖 Android） |`bb883f5`（S2）、`09da6e9`（S3） |
+| TD-084 | 8 处 `setWritable(false)` 全部换 `FlakyFileIo` 确定性注入（拒 rename＋拒退化覆写＋计数防假绿，三平台一致）；测试源码 `setWritable` 清零、`assumeTrue` 仅剩 `TopicRepositoryTest` 一处 |`bb883f5`（S2） |
+| TD-090 | 新名＝URI 字符串 SHA-256 前 8 字节 16 位小写 hex；`legacyPrefixFor` 兼容；`ensureConsistent` 两阶段判定（只读预检→清理→**至多一次**主文件回写，杜绝串联回写覆写成旧版）；`releaseRecoveryFiles` 双前缀契约；写成功后 `runCatching` 清旧名孤立 `.bak` |`9c2e219`（S6） |
+| TD-020 ④ | rename 失败退化覆写成功：首个确定性用例（此前任何平台无覆盖） |`bb883f5`（S2） |
+
+**顺带修复（Δ2，2026-12-07 用户裁定接受）**：移出方向「目标已写全、源删除失败」时主列表随即出现刚移出的条目——此前主文件变了却不刷新，要等下一次写入或冷启动。`MoveOutcomeMapping` 对 `SourceDeleteFailed` 两方向 `refreshMain` 均为 true；TC-047 已补步骤＋判据（`qa/test-cases.md` v1.4.0）。
+
+**残余**：升级前用过、升级后不再访问的自定义目录，其旧名孤立 `.bak` 留在私有目录（不参与判定）；FileBased＋SAF 混合指向同一物理文件的同文档判定仍是既有局限（SAF URI 不透明）；宿主侧删除的 9 处手工调用无 JVM 用例，靠设计 §5 对照表与真机受影响面回归守底；写临时件中途失败的自清理已有确定性用例，生产实现内部 fsync 失败仍靠代码审读（设计 §14）。
+

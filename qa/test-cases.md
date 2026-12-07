@@ -31,6 +31,7 @@
 > | 2026-12-03 | Yiyue + Claude | **v1.3.6（优先级裁定结案；用例总数与判据不变）**：用户裁定 TC-004 降 P1、TC-023 维持 P1（属数据安全类 P1，发版仍必过）、TC-006c 由己批次「本批升级 P0」退回 P1；§10 优先级裁定悬案结案 |
 > | 2026-12-03 | Yiyue + Claude | **v1.3.7（建立测试子项目；用例总数与判据不变）**：本文件自 `docs/test-cases.md` 移入测试子项目 `qa/`，仓库里指向它的路径全部随动；§0.2 造数脚本的路径与通道备忘的写法随动。另修修订记录的排版——v1.1 起的 13 行漏了引用前缀，渲染时不成表（内容未动） |
 > | 2026-12-07 | Yiyue + Claude | **v1.3.8（优先级与计数口径裁定）**：①TC-051 行内标 P0——分享文本主路径（此前段标题写 P0/P1 而行内未标，是工具唯一判「?」的用例）；②用例总数口径以 qa/tools/tc_index.py check 实数为准（当前 103 条表行＝现行 102＋退役 1，差额全在 09x 段；历代修订所记 100 不回改）。判据不变 |
+> | 2026-12-07 | Yiyue + Claude | **v1.4.0（架构评审批次二「当前文档单点归属与存储重构」随批）**：①TC-047 补「失败态返回主列表」一步与「主列表随即出现这些条目」判据（Δ2 顺带修复，用户已裁定接受）；②TC-048 补主列表无可见刷新观察、TC-014 补归档并清空后无闪烁观察（Δ1／D2）；③TC-049 补「同身份双句柄→SameDocument」（D6）；④TC-010／TC-122 方式列标注缝注入与新增确定性用例（关 TD-020 ④）；⑤4 个新测试类挂方式列（WriteNotifyTest→TC-056、BaseMarkdownFileTest→TC-117、MoveExecutionTest→TC-102／050、ReloadReconcileTest→TC-105）；⑥§9 TD-090 标已修、§10 TD-084 标已落地并订正为 8 处。用例总数 103 不变 |
 
 ## 0. 使用说明
 
@@ -89,11 +90,11 @@
 
 | ID | 用例 | 前置/步骤 | 预期 | 类 | 方式 |
 |---|---|---|---|---|---|
-| TC-010 | 删除/事务写失败不破坏原文件 | 断言既有 JVM 族（写失败注入打在 deleteEntries、move 事务段与 append/appendReturningTimestamp/appendEntry 三入口＋空文件分支——2026-11-19 N-1 补齐） | temp+fsync+rename，失败不破坏原文件 | 数据安全 | JVM：FileBasedMarkdownFileTest |
+| TC-010 | 删除/事务写失败不破坏原文件 | 断言既有 JVM 族（写失败注入打在 deleteEntries、move 事务段与 append/appendReturningTimestamp/appendEntry 三入口＋空文件分支——2026-11-19 N-1 补齐；批次二起经 `FileBasedDocumentIo` 缝注入，三平台确定性执行） | temp+fsync+rename，失败不破坏原文件 | 数据安全 | JVM：FileBasedMarkdownFileTest |
 | TC-011 | 并发写互斥（分享×主界面双 append） | 两入口同时追加 | 全局锁互斥、无交错丢条、时间戳唯一 | 数据安全 | JVM：FileBasedMarkdownFileTest.concurrentAppend（主）＋TopicMoveTransactionTest 并发族（补充）＋真机（增强） |
 | TC-012 | 自定义目录访问失效引导 | 覆盖安装或撤销授权→读；另：冷启动时文件不可访问（启动期判定） | 弹「数据文件访问已失效」引导（重选文件/回退默认），不静默空列表；**配置与授权保留、不自动回退（specs 108）**——完整验收点见 TC-110 | 数据安全 | 真机（主；判定表 JVM＝TC-110） |
 | TC-013 | SAF 软恢复 | 写入窗口内中断（`am crash`；真机配方：窗口只有十几毫秒，定时 `am crash` 命中不了，改用同 uid 的看门狗在 `.pending` 出现后立即 `kill -9`，数据文件用约 6MB 的）→再读；分支矩阵见 TC-112 | 下次读先从备份回滚到写前状态，提示「检测到上次异常退出，已从备份恢复，请检查近期改动」；内容完整 | 数据安全 | JVM：SafMarkdownFileTest（主——经 I/O 缝覆盖真实恢复路径；「提示」另由 `notice_*` 5 例钉住「回滚由另一次读完成也提示」，2026-12-01 补，TD-095）＋真机（增强；2026-11-30 实测提示 18 次只出现 4 次；2026-12-02 修复后复验 ✅：写入窗口内杀进程 3 次＋摆状态冷启动 6 次＋分享接收写路径 3 次，提示 12/12） |
-| TC-014 | 清空与切换 | 归档并清空；重选主文件（含空文件、只读文件） | 归档先落盘再清空（同一次持锁——JVM 见 TC-115）；切换校验不过则不切换并提示（TC-111）；切换后列表如实反映所选文件——空文件显示空态，不是上一个文件的条目 | 数据安全 | JVM：ArchiveTransactionTest（清空段，主）＋真机（切换段，主） |
+| TC-014 | 清空与切换 | 归档并清空；重选主文件（含空文件、只读文件） | 归档先落盘再清空（同一次持锁——JVM 见 TC-115）；归档并清空后主列表无闪烁／无多余刷新（批次二 D2：clear() 触发通知、善后清键，终值与现状一致）；切换校验不过则不切换并提示（TC-111）；切换后列表如实反映所选文件——空文件显示空态，不是上一个文件的条目 | 数据安全 | JVM：ArchiveTransactionTest（清空段，主）＋真机（切换段，主） |
 | TC-015 | 外部编辑不触发轮询 | 文件被外部改 | 应用内逻辑 mtime 轮询不误刷（README 已知行为） | 功能 | 真机（P1——已知限制的否定断言） |
 
 ## 2b. 分享入口（ShareReceiverActivity）（P0/P1）
@@ -105,7 +106,7 @@
 | TC-053 | 超长边界 | 恰 10000 字／10001 字各分享一次 | 10000 过；10001 拒（toast 超长）、**不截断不落盘** | 数据安全 | JVM：ShareIntakeTest（边界判定，主）＋真机（P0 增强） |
 | TC-054 | 无有效内容 | 空 EXTRA_TEXT/纯空白 | toast「未找到可追加的内容」、文件与配置都不动 | 功能 | JVM：ShareIntakeTest（判定，主）＋真机（P1 增强） |
 | TC-055 | **仅文件分享不接收**（2026-11-27 作废重写，specs 109） | 分享一个文件（text/plain 类型、只有 EXTRA_STREAM、没有文本） | toast「不支持接收文件，未追加」；任何数据文件不动、自定义目录配置不动 | 数据安全 | JVM：ShareIntakeTest（主）＋真机（P1 增强） |
-| TC-056 | 分享后前台轮询可见 | 分享成功→切回前台 | 2s 轮询内主列表自动出现新条目（跨 Activity 同步的肯定面） | 功能 | 真机（P0） |
+| TC-056 | 分享后前台轮询可见 | 分享成功→切回前台 | 2s 轮询内主列表自动出现新条目（跨 Activity 同步的肯定面） | 功能 | 真机（P0）＋JVM 辅助：WriteNotifyTest（写后通知矩阵，批次二） |
 | TC-057 | **分享遇 SAF 失效回退默认文件**（TD-021 数据分家） | 构造 SAF URI 失效态→分享 | toast「已追加到默认文件」；默认文件含新条目、SAF 原文件不含；回主界面列表如实显示默认文件内容、**不弹失效对话框**（句柄随持久化配置走——JVM：FileRepositoryStorageTest） | 数据安全 | 真机（P0） |
 
 ## 3. 归档（P0/P1）
@@ -140,10 +141,10 @@
 | TC-044 | 移出闭环 | 勾 2 条→移出→确认 | 确认句「将 N 条移出到主列表。」；toast「移出到主列表 N 条」；工作区计数−N；主列表出现、**时间戳原样（文件级断言）**、升序、计数同步 | 功能 | JVM：MoveOutcomeMappingTest（词族主）＋真机（增强） |
 | TC-045 | 转移闭环 | 勾 2 条→移入其他主题→选目标 | 目标列表**排除当前主题**；确认句「将 N 条移入「X」，并从「Y」移除。」；toast 复用移入词族；源−N 目标+N 升序 | 功能 | JVM：MoveOutcomeMappingTest＋TopicSelectDialog.excludeName（主）＋真机（增强） |
 | TC-046 | 经新建主题为转移目标 | 转移→新建主题…→创建 | 创建成功即进确认（目标＝新主题）；同名走确认指路 | 功能 | 真机 |
-| TC-047 | 移出失败重试（源删段打断） | **前置：同 TC-041（内部目录注入）**→`run-as chmod 500 files/topics`→移出（实际打断点＝源删段 atomicWrite 在 topics 建临时文件失败→SourceDeleteFailed） | 「移出失败」＋对话框保持变重试；`chmod 700` 恢复→重试幂等收敛无重复（转移方向此配方才会打断目标写段） | 数据安全 | JVM：TopicMoveTransactionTest ⑥幂等收敛（主）＋adb 注入真机（增强） |
-| TC-048 | 移出 N=0 | 选已全部存在于主列表的条目移出 | 「N 条已在主列表中，已从主题移除」无歧义 | 功能 | JVM：MoveOutcomeMappingTest（主）＋真机（增强） |
-| TC-049 | 源=目标护栏 | 事务层 SameDocument | 目标列表排除＋事务护栏兜底（正常 UI 不可达） | 数据安全 | JVM：TopicMoveTransactionTest |
-| TC-050 | 主列表移入主题（段A 迁移回归） | 主列表多选→移入 | 组合事务先写后删；成功/跳过计数透明；失败可重试；首次指路后缀不丢（MoveFlowHolder 迁移） | 功能 | 真机 |
+| TC-047 | 移出失败重试（源删段打断） | **前置：同 TC-041（内部目录注入）**→`run-as chmod 500 files/topics`→移出（实际打断点＝源删段 atomicWrite 在 topics 建临时文件失败→SourceDeleteFailed）→**失败态下按返回回到主列表→再进工作区**（批次二 Δ2 补步，2026-12-07 裁定）→`chmod 700`→重试 | 「移出失败」＋对话框保持变重试；**失败态返回主列表时：主列表随即出现这些条目**（Δ2——重构前此步观察不到，先红后绿）；`chmod 700` 恢复→重试幂等收敛无重复（转移方向此配方才会打断目标写段） | 数据安全 | JVM：TopicMoveTransactionTest ⑥幂等收敛（主）＋adb 注入真机（增强） |
+| TC-048 | 移出 N=0 | 选已全部存在于主列表的条目移出 | 「N 条已在主列表中，已从主题移除」无歧义；主列表无可见刷新（滚动位置不变——批次二 Δ1：免写不触碰刷新键） | 功能 | JVM：MoveOutcomeMappingTest（主）＋真机（增强） |
+| TC-049 | 源=目标护栏 | 事务层 SameDocument；两个自定义目录句柄指向同一文件／两个 SAF 句柄同 URI → 亦判 SameDocument（批次二 D6 中性契约） | 目标列表排除＋事务护栏兜底（正常 UI 不可达）；同身份句柄零副作用 | 数据安全 | JVM：TopicMoveTransactionTest |
+| TC-050 | 主列表移入主题（段A 迁移回归） | 主列表多选→移入 | 组合事务先写后删；成功/跳过计数透明；失败可重试；首次指路后缀不丢（MoveFlowHolder 迁移） | 功能 | 真机＋JVM 辅助：MoveExecutionTest（共享编排，批次二） |
 
 ## 6. 日历与退役面（P0/P2）
 
@@ -224,10 +225,10 @@
 |---|---|---|---|---|---|
 | TC-100 | uiMode×草稿保全 | 输入框/编辑框半字→系统深浅切换→框恢复开态＋草稿逐字保留（双宿主＋主题页命名/改名框）；取消仍关窗留草稿（TC-006b 配置变更变体） | 交互 | 真机 | P0 |
 | TC-101 | uiMode×多选保全 | 勾选≥2 条→切换→多选态保持＋选中集原样（双宿主） | 功能 | 真机 | P0 |
-| TC-102 | uiMode×moveFlow 保全 | 移入/移出/转移至 CONFIRM 步→切换→step/verb/目标/命名草稿不变；移入停在目标选择步→切换→对话框恢复且目标列表补齐（两宿主）；新建命名填一个与已有主题同名的名字、停在指路框→切换→指路框恢复且主题名完整（后两腿 2026-12-01 增，TD-094）；在途窗口不可靠命中——executing 语义 JVM 钉死（MoveRestoreDecisionTest），真机仅非在途（JVM 替代论证在案） | 功能 | JVM：MoveFlowHolderRestoreTest＋MoveRestoreDecisionTest（主——含流程步补数决策 8 例）＋真机（2026-11-30 确认步过；2026-12-02 ✅ 目标选择步与同名指路步——两宿主 × uiMode 重建／进程死亡重拉 8 条腿全过） | P0 |
+| TC-102 | uiMode×moveFlow 保全 | 移入/移出/转移至 CONFIRM 步→切换→step/verb/目标/命名草稿不变；移入停在目标选择步→切换→对话框恢复且目标列表补齐（两宿主）；新建命名填一个与已有主题同名的名字、停在指路框→切换→指路框恢复且主题名完整（后两腿 2026-12-01 增，TD-094）；在途窗口不可靠命中——executing 语义 JVM 钉死（MoveRestoreDecisionTest＋批次二 MoveExecutionTest 的取消不复位腿），真机仅非在途（JVM 替代论证在案） | 功能 | JVM：MoveFlowHolderRestoreTest＋MoveRestoreDecisionTest（主——含流程步补数决策 8 例）＋MoveExecutionTest（共享编排与取消语义，批次二）＋真机（2026-11-30 确认步过；2026-12-02 ✅ 目标选择步与同名指路步——两宿主 × uiMode 重建／进程死亡重拉 8 条腿全过） | P0 |
 | TC-103 | 对话框堆叠保全 | 输入框开＋删除确认框开（堆叠）→切换→两框均保持 | 交互 | 真机 | P1 |
 | TC-104 | 进程死亡×草稿保全 | 半字→HOME→am kill（拒则 kill -9 pid）→冷启→草稿保留＋框态恢复；「不保留活动」路径分别验证（Activity 销毁≠进程死亡） | 交互 | 真机（2026-11-30：进程死亡腿主界面与工作区均过；「不保留活动」腿本机被 ROM 拒改，未验，由 uiMode 重建覆盖） | P1 |
-| TC-105 | 陈旧目标校验 | 编辑框开→死亡窗口外部删该条目→恢复→框关＋草稿保留；选中集经 retainedSelection 过滤 | 数据安全 | 真机（2026-11-30 过：外部删条目经自定义目录文件注入；进程死亡与 Activity 重建两种恢复方式都验了） | P0 |
+| TC-105 | 陈旧目标校验 | 编辑框开→死亡窗口外部删该条目→恢复→框关＋草稿保留；选中集经 retainedSelection 过滤 | 数据安全 | 真机（2026-11-30 过：外部删条目经自定义目录文件注入；进程死亡与 Activity 重建两种恢复方式都验了）＋JVM 辅助：ReloadReconcileTest（对账四步全组合，批次二） | P0 |
 | TC-106 | 容量守卫降级 | 200 条×长内容选中→切换→**超限确定性截断保留子集**（排序序前 N 条可容者；宁丢部分选中不丢草稿不崩溃——2026-11-19 实施修正：原指纹匹配方案 Saver restore 时序不可行，改截断） | 数据安全 | JVM：StateSaversTest（主）＋真机（增强） | P1 |
 
 **门槛注**：N-4 批次受影响面＝TC-006/006b/006c/043b/050 复过（§0.3.1-1）＋本段 P0 全过；JVM 新增三测试类随套件绿。
@@ -247,12 +248,12 @@
 | TC-114 | 批量恢复全有或全无 | 归档含 N 条（M 条已在当前文档）→恢复；再构造当前文档读不了／写不了 → 恢复 | 正常：追加 N−M 条、跳过 M 条，一次写入，toast「已追加 X 条（跳过 Y 条已存在）」（Y=0 不显示跳过后缀）；读不了或写不了：一条也不加、toast「追加失败」，可原样重试；源为空：toast「归档为空，无需追加」 | 数据安全 | JVM：ArchiveRestoreDeduplicationTest＋SafMarkdownFileTest＋FileBasedMarkdownFileIntegrityTest——主；真机：增强 | P0 |
 | TC-115 | 归档并清空单次持锁 | 归档并清空执行期间并发追加一条；另构造源读失败、归档件写失败、清空失败 | 归档件含全部条目（含并发追加那条）、清空后无残留；源读失败→不清空、不产归档件、toast「读取失败」；归档件写失败→源不动、「归档失败，未清空」；清空失败→归档件已在、「清空失败（归档已保存）」 | 数据安全 | JVM：ArchiveTransactionTest | P0 |
 | TC-116 | 分享接收分支 | ①分享文本 ②分享空白 ③恰 10000／10001 字 ④仅文件 ⑤文本＋文件 ⑥非 SEND 动作 ⑦畸形 Intent（EXTRA_TEXT 放不可反序列化的对象） | ①追加 ②toast「未找到可追加的内容」 ③10000 过、10001 toast 超长 ④toast「不支持接收文件，未追加」，文件与配置不动 ⑤以文本为准 ⑥不追加 ⑦不崩溃，按②处置 | 数据安全 | JVM：ShareIntakeTest（①~⑥）——主；真机：④⑦（2026-11-27、11-30 做了 ④⑤⑥；⑦ 畸形 Intent 只能经 JVM 构造） | P0 |
-| TC-117 | 同时间戳两条并存 | 只归档→编辑其中一条→恢复该归档→文件里同时间戳两条；对其中一条编辑／删除；两条之间切换编辑；主界面与工作区各做一遍 | 编辑／删除作用于所点那条，另一条逐字节不变；草稿不串；内容完全相同的重复条目删除时全删 | 数据安全 | JVM：FileBasedMarkdownFileIntegrityTest＋SafMarkdownFileTest＋EntryParserIntegrityTest＋EntryDeletionIntegrationTest＋EntryKeySaverTest——主；真机：双宿主增强 | P0 |
+| TC-117 | 同时间戳两条并存 | 只归档→编辑其中一条→恢复该归档→文件里同时间戳两条；对其中一条编辑／删除；两条之间切换编辑；主界面与工作区各做一遍 | 编辑／删除作用于所点那条，另一条逐字节不变；草稿不串；内容完全相同的重复条目删除时全删 | 数据安全 | JVM：FileBasedMarkdownFileIntegrityTest＋SafMarkdownFileTest＋EntryParserIntegrityTest＋EntryDeletionIntegrationTest＋EntryKeySaverTest＋BaseMarkdownFileTest（双后端等价契约，批次二）——主；真机：双宿主增强 | P0 |
 | TC-118 | 时间戳单调两项修正 | ①同一毫秒内连续追加两次 ②进程启动后切换系统时区再追加 | ①两次时间戳相差 1 毫秒，不重号 ②新条目按新时区书写 | 功能 | JVM：EntryParserIntegrityTest | P1 |
 | TC-119 | 首启引导文案 | 清数据冷启动 | 首句「建议将数据文件保存在外部存储位置，这样重装应用后主列表的数据不会丢失。移入主题的条目和归档保存在应用内，卸载会清除。」 | 功能 | 真机 | P1 |
 | TC-120 | qa 包隔离 | 安装 `assembleQa` 产物 | 桌面出现「Appendo QA」，与日常包并存；包名 `com.yiyue31.android.appendo.qa`；日常包数据不变；`run-as com.yiyue31.android.appendo.qa` 可读其内部文件（外部私有目录在 RMX3560／Android 14 上读不到，见 §0.2） | 功能 | 构建（包名与应用名核对）＋真机（装机） | P1 |
 | TC-121 | 出口干净度字符级检查 | 内容本身含时间戳行、`# Appendo`、`---`、代码块、CRLF → 复制全部／长按复制 | 导出＝「秒级时间戳＋空行＋用户原文」逐字符相等；无零宽字符与换行以外的控制字符；长按复制仅用户原文；用户自有的零宽字符保留 | 出口干净 | JVM：ExportFormatTest | P0 |
-| TC-122 | 临时件命名与清理 | 写入中断后留本文件的 `.tmp_<n>.tmp` 孤儿件与合法主题 `X.md.tmp…` → 再写 | 孤儿件被清；合法主题不被误删；临时件不以 `.md` 结尾 | 数据安全 | JVM：FileBasedMarkdownFileIntegrityTest＋FileBasedMarkdownFileTest | P1 |
+| TC-122 | 临时件命名与清理 | 写入中断后留本文件的 `.tmp_<n>.tmp` 孤儿件与合法主题 `X.md.tmp…` → 再写 | 孤儿件被清；合法主题不被误删；临时件不以 `.md` 结尾 | 数据安全 | JVM：FileBasedMarkdownFileIntegrityTest＋FileBasedMarkdownFileTest（批次二补确定性用例：rename 失败退化覆写成功——关闭 TD-020 ④；写临时件中途失败自删） | P1 |
 | TC-123 | 分享到达后配置变更不重复追加 | 分享→在接收窗口内（约半秒）切系统深浅模式 | 只追加一条；回执 toast 仍出现 | 数据安全 | 真机（主；窗口极短、命中不稳定时以代码核对＋`savedInstanceState` 判定收口） | P1 |
 | TC-124 | 读失败反馈 | 失效态下点复制全部／分享全部／归档／菜单「打开文件」 | 四者均 toast「读取失败」；不报「暂无内容」；不拉起查看器 | 数据安全 | JVM：ArchiveTransactionTest（归档段）＋StorageAccessDecisionTest（失效态进入与解除）——主；真机：其余三者 | P0 |
 | TC-125 | 导航参数含 `%` | 新建名含 `%` 的主题并进入；归档名含 `%` 并打开详情 | 可正常进入工作区／打开详情 | 功能 | 真机 | P1 |
@@ -272,7 +273,7 @@
 - ~~默认模式下「打开文件」菜单用 `Uri.fromFile`（targetSdk 34）大概率抛 FileUriExposedException~~ **已修复**（v1.6.1，TD-052）：改经 FileProvider content:// URI，真机验证通过（debt-tracker TD-052）；
 - 自定义目录写入的断电与内核崩溃场景在 JVM 和真机上都复现不了：正确性靠 `architecture.md` §4.2 的状态论证＋`SafMarkdownFileTest` 的分支覆盖，真机只验授权失效路径；目录项落盘失败（`Os.fsync` 报错被忽略）时仍有极小窗口（TD-091）；
 - 软恢复「恢复不了」（备份与标记所记字节数不符）的失效态不会自愈，只能经主界面失效态上的「重新选择文件／回退默认」处置，或用文件管理器自行处理原文件——只在存储本身损坏时出现；
-- 恢复件按 URI 哈希命名，哈希碰撞未防护（需两个不同 URI 同哈希且其一留有未消费恢复件，TD-090）；旧版本残留的 `<名>.tmp_<随机>.md` 孤儿件不按新规则清理（它是合法主题名的形态，TD-092）；
+- **已修（批次二，TD-090，2026-12-07）**：恢复件改 SHA-256 前 8 字节 16 位小写 hex 命名，旧名（32 位哈希）两阶段惰性兼容、不做启动期清扫；旧版本残留的 `<名>.tmp_<随机>.md` 孤儿件不按新规则清理（它是合法主题名的形态，TD-092，仍开）；
 - 分享接收的配置变更重建场景（TC-123）：接收 Activity 存活约半秒；~~真机难以稳定命中~~ 2026-11-30 已稳定复现——分享后 0.05 秒执行 `cmd uimode night yes`，events 日志确认接收 Activity 被重建，回执 1 次、只追加 1 条；
 - 自定义目录失效态下，「复制全部」「分享全部」「归档」入口不隐藏，反馈是「读取失败」（specs 108(c)(iii) 只要求不报「暂无内容」）；
 - uiMode 配置变化（系统深浅切换）触发 Activity 重建——**已修复（TD-051/N-4，2026-11-23 真机验收）**：rememberSaveable 状态提升——草稿/多选态/对话框旗标/moveFlow 过重建不丢；TC-100（三宿主腿）/101/102 真机过（TC-102 当时验的是确认步；目标选择步与同名指路步 2026-12-02 补验通过，见下条）；~~TC-104 进程死亡与 TC-105 陈旧校验真机配方受限降级~~ **2026-11-30 已执行并通过**——`run-as <qa 包> kill -9 <pid>` 可行（被 ROM 拒的是 `am kill` 与 `WRITE_SECURE_SETTINGS`）：TC-104 主界面与工作区的草稿随进程死亡后的重拉恢复，TC-105 陈旧目标关框留草稿、选中集剔除已删条目均过；仍构造不出的是「不保留活动」腿（由 uiMode 重建覆盖）；注意系统只在 Activity 停下时保存状态，前台直接杀进程后重拉没有已保存状态（杀之前先按 HOME）；TC-106 容量降级 JVM 主判；ArchiveListScreen 恢复确认框态不保全（后置登记）；
@@ -303,7 +304,7 @@
 - 分享接收：内容解析分支抽纯函数后补 JVM 用例（文本／空白／超长／仅文件拒绝／畸形 Intent 不崩溃——TD-079、TD-081）与配置变更不重复追加（TD-078）；现分享入口零自动化；
 - 启动期自定义目录失效：决策表抽纯函数钉死（不自动清配置／弹框／回退默认后同步，TD-060）＋「重选既有文件后内容逐字节不变」（TD-061，真机）；
 - 同时间戳两条并存：编辑／删除作用于所点那条（TC-005／TC-007 判据随 specs 110 随动，TD-062）；
-- 写失败注入的可移植性：`setWritable(false)` 在 POSIX 不阻断 rename，约 6 处用例在 Linux／macOS 空转（TD-084）——**仍开**：跨平台的注入点应落在 I/O 缝上，随批次二存储重构处理；
+- 写失败注入的可移植性——**已修（批次二，TD-084，2026-12-07）**：实测 **8 处**（此前记「约 6」——FileBasedMarkdownFileTest 5＋FileBasedMarkdownFileIntegrityTest 1＋ArchiveRestoreDeduplicationTest 1＋TopicMoveTransactionTest 1），已全部改经 `FileBasedDocumentIo` 缝注入（`FlakyFileIo` 拒 rename＋拒退化覆写＋计数防假绿），三平台确定性执行；测试源码 `setWritable` 清零、`assumeTrue` 仅剩 `TopicRepositoryTest` 一处（POSIX unlink 门控，与本批无关）；
 - `EntryDeletionIntegrationTest` 三个用例不调用生产删除逻辑，却被列为 TC-007 的 JVM 主通道（TD-070）；
 - 出口干净度字符级检查的自动化侧：抽 `buildExportText`，一条用例即可关闭（TC-009／73(e)，TD-068）。
 

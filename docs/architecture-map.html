@@ -402,7 +402,7 @@ body.solo>.wrap>#solo-on{display:block !important;margin-top:24px}
 <!-- ============================================================ 四 -->
 <section class="sec" id="batch2">
   <div class="sec-h"><span class="no">四</span><h2>批次二改动影响</h2></div>
-  <p class="lead">批次二「当前文档单点归属与存储重构」是纯重构：不改 <code>docs/specs.md</code>，对外的行为与判据不变。它动的是两件事——util/ 里两个存储实现的重复骨架与接口陷阱，以及四个入口写完文件后「通知界面刷新」的方式。下图只画与这次重构有关的组件。</p>
+  <p class="lead">批次二「当前文档单点归属与存储重构」是纯重构：不改 <code>docs/specs.md</code>，对外的行为与判据不变。它动的是两件事——util/ 里两个存储实现的重复骨架与接口陷阱，以及四个入口写完文件后「通知界面刷新」的方式。下图只画与这次重构有关的组件。<strong>已于 2026-12-07 落地</strong>（S1–S8 逐步提交，JVM 382→433 全绿；真机受影响面回归待执行）——「改后」视图即现状。</p>
 
   <div class="stats">
     <div class="stat"><b>17</b><span><span class="sw mod" style="width:10px;height:10px"></span> 修改的组件（微调 2、配合 1）</span></div>
@@ -1256,7 +1256,7 @@ python -I qa/lib/lint.py &lt;脚本.py&gt; …     # 新写或改过的验收脚
       (n.tds.length ? '<div class="chips" style="margin:0 0 10px">' + n.tds.map(chipTd).join(' ') + '</div>' : '') +
       '<div class="path">' + esc(n.path || n.file) + '</div>' +
       '<ul>' + n.items.map(function (x) { return '<li>' + fmt(x) + '</li>'; }).join('') + '</ul>' +
-      '<div class="hint">这是已同意的设计方向，不是落地的代码。定稿以设计文档与债务记录为准。</div>';
+      '<div class="hint">批次二已于 2026-12-07 落地（JVM 433 全绿；真机受影响面回归待执行）。架构现状以 docs/architecture.md 为准。</div>';
   }
 
   // 点卡片（或聚焦后按回车、空格）：选中并在右侧显示详情

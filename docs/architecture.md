@@ -37,6 +37,7 @@
 | 2026-12-02 | Claude | 路径随动（文档清理）：§7、§12 两处指向批次一计划的指针改指 `plans/completed/`（该计划已归档） |
 | 2026-12-02 | Claude | v1.6.2 发布：版本 1.6.1／14 → 1.6.2／15（qa 包 1.6.2-qa）；§12 增「归档删除」一行（TC-023 首次真机通过），「单元回归」「构建」两行补发布前的重跑 |
 | 2026-12-03 | Claude | 建立测试子项目 `qa/`：用例文件 `docs/test-cases.md` → `qa/test-cases.md`（图例 TC-xxx 指向随动），真机驾驭库、批次一验收脚本与发布核对脚本自仓库外收进版本管理；§7 表增「真机验收（qa 包）」「正式包核对」两行并补两条命令；§10「加新测试」拆成 JVM／真机两行；§12 设备通道说明补指向 `qa/`。应用代码未动 |
+| 2026-12-07 | Claude | 架构评审批次二「当前文档单点归属与存储重构」同步（设计 `design/batch2-refactor-design.md` v0.2 定稿）：§1.1 依赖收窄（ArchiveTransaction/BaseMarkdownFile 不依赖 Android）；§2 增 `BaseMarkdownFile.kt`／`FileBasedDocumentIo.kt` 两行并改写接口/工厂/两实现/两缝/两事务/StorageConfig/MoveFlow/MultiSelect/ShareReceiver 各行；§3.5 时序图步骤 ⓪③ 改走 documentIdentity／readExistingOrNull；§4.1 分享入口合流到唯一取用点、易漏成员换中性契约；§4.2 恢复件摘要命名＋两阶段双前缀判定；§4.3 锁收口进基类模板；§6.1 边标签、§6.3 写后通知替代手工补调；§7 用例 433／37 类＋四个新测试类；§8.1 批次二落地状态；§11 两条随动。真机受影响面回归待执行 |
 | 2026-12-03 | Claude | 头部增交互式可视化附图指针 [architecture-map.html](./architecture-map.html)（非权威源，覆盖全景、八条链路、批次二改动影响图与测试子项目视图） |
 
 ---
@@ -69,7 +70,7 @@ flowchart TD
 
 依赖规则（实际代码遵循）：
 
-- **util 不依赖 ui / data**（`EntryParser`、`CalendarEntryMapper`、`DuplicateHintThrottle` 全是纯函数/纯数据；`FileBasedMarkdownFile`、`SafMarkdownFile` 仅依赖 `android.content` 与 `androidx.documentfile` 做 I/O）。
+- **util 不依赖 ui / data**（`EntryParser`、`CalendarEntryMapper`、`DuplicateHintThrottle` 全是纯函数/纯数据；`FileBasedMarkdownFile` 与 `SafMarkdownFile` 的 I/O 各经 `FileBasedDocumentIo`／`SafDocumentIo` 缝——`android.content`/`androidx.documentfile` 只出现在两缝的生产实现里，两个算法类仅余 `android.util.Log` 调试日志；`ArchiveTransaction`、`BaseMarkdownFile`、`TopicMoveTransaction` 完全不依赖 Android，2026-12-07 批次二起）。
 - ui / data → util 单向依赖。util 内部被共享的除 `EntryParser` 外，还有 `MarkdownFormatter` 常量。
 - `ui.MainScreen` 直接拿 `MarkdownFileOperations` 句柄做读写——句柄经 `data.openCurrentDocument` 按持久化配置现取，不缓存在界面里（§4.1）；**没有 ViewModel、没有 Repository 中间层**。这是刻意保留的简单性（也是已知债务，见 §8 与 debt-tracker TD-008）。
 
@@ -111,24 +112,26 @@ flowchart LR
 | 文件 | 职责 |
 |---|---|
 | `MainActivity.kt` | Compose 导航宿主（路由图见 §1.2）；持有主题三态 State、冷启动窗口主题 |
-| `ShareReceiverActivity.kt` | 分享接收写入（`ACTION_SEND`，IO 协程）——无 Application 子类（通知渠道随提醒子系统退役删除） |
+| `ShareReceiverActivity.kt` | 分享接收写入（`ACTION_SEND`，IO 协程）——两条分支都经 `data.openCurrentDocument` 取句柄（失效时清配置后显式传默认 `StorageConfig`，不再直接实例化实现类）；无 Application 子类（通知渠道随提醒子系统退役删除） |
 
 **`util/`（条目与文件协议层——纯逻辑核心，多数可纯 JVM 单测）**
 
 | 文件 | 职责 |
 |---|---|
 | `EntryParser.kt` | **条目知识唯一收敛点**：parse/format/条目区间定位 `findEntrySpan`／单条编辑 `buildUpdatedLines`／时间戳单调/隔离标记/出口格式化 `formatForExport`/计数/批量删除行算法 `buildContentWithoutEntries`／批量追加规划 `buildContentWithAppendedMissing`——纯函数，写、读、删三侧与 `parse` 共享扫描（§3） |
-| `MarkdownFileOperations.kt` | 文件操作接口＋全局锁 `FileOperationLock`；接口成员以本文件为准（§4.1/§4.3） |
-| `MarkdownFileFactory.kt` | 按存储模式创建实现；取用点只有 `data.openCurrentDocument`（§4.1） |
-| `FileBasedMarkdownFile.kt` | 默认模式实现：真原子写 temp+fsync+rename（§4.2） |
-| `SafMarkdownFile.kt` | SAF 模式实现：备份落盘→标记→写主文件→删标记的写入协议，与恢复判定（§4.2） |
-| `SafDocumentIo.kt` | SAF 的 I/O 缝：读／写／存在性三个原语＋恢复件命名＋目录项落盘钩子。`SafMarkdownFile` 只依赖它，因此可以在 JVM 上测（§4.2） |
+| `MarkdownFileOperations.kt` | 文件操作接口＋全局锁 `FileOperationLock`；中性契约 `documentIdentity`（物理文档身份，带 `file:`/`saf:` 前缀）与 `readExistingOrNull`（事务目标读）也在此；接口成员以本文件为准（§4.1/§4.3） |
+| `MarkdownFileFactory.kt` | 按存储模式创建实现（`internal`，2026-12-07 批次二收窄）；唯一调用方＝`data.openCurrentDocument`，`onWritten` 无缺省——不经取用点拿不到无通知句柄（§4.1） |
+| `BaseMarkdownFile.kt` | 模板基类（批次二）：两实现逐行重复的 5 个读—改—写算法＋`append`/`readAll` 包装只写一遍；加锁收口 final 模板方法（子类只实现无锁 `*Locked` 钩子）；写后通知单点 `notifyWritten()`（构造参数 `onWritten`，runCatching 隔离）（§4.3/§6.3） |
+| `FileBasedMarkdownFile.kt` | 默认模式实现（继承基类）：真原子写 temp+fsync+rename，I/O 经 `FileBasedDocumentIo` 缝（§4.2） |
+| `FileBasedDocumentIo.kt` | 默认模式的 I/O 缝（批次二）：read/exists/createNewFile/listSiblings/delete/createTemp/writeAndSync/rename/overwrite 九原语＋生产实现 `RealFileBasedDocumentIo`——JVM 测试注入确定性写失败（§4.2） |
+| `SafMarkdownFile.kt` | SAF 模式实现（继承基类）：备份落盘→标记→写主文件→删标记的写入协议，与两阶段双前缀恢复判定（§4.2） |
+| `SafDocumentIo.kt` | SAF 的 I/O 缝：读／写／存在性三原语＋恢复件命名（新名＝URI 的 SHA-256 前 16 位小写 hex；`legacyPrefixFor` 旧名兼容）＋目录项落盘钩子。`SafMarkdownFile` 只依赖它，因此可以在 JVM 上测（§4.2） |
 | `MarkdownFormatter.kt` | 仅文件级常量：文件头/归档文件名格式/分隔形态 |
 | `ParsedEntry.kt` / `ReadResult.kt` | 解析条目／读结果（含 `failed` 标志，§4.4） |
 | `EntryKey.kt` | `timestamp\|content` 条目标识：单条编辑与删除、批量删除、移入事务、去重、多选勾选都按它寻址（§3.2） |
 | `RefreshGuard.kt` | 列表刷新守卫纯函数：读失败/疑似异常跳过、header-only 合法空放行（§4.4） |
-| `TopicMoveTransaction.kt` | 移入/移出/转移组合事务：单次持锁先写目标后删源，`MoveResult` 六分类（§3.5 时序图） |
-| `ArchiveTransaction.kt` | 归档事务：单次持锁内读源→写归档件→（按路径）清空源，结果五分类（§4.2） |
+| `TopicMoveTransaction.kt` | 移入/移出/转移组合事务：单次持锁先写目标后删源，`MoveResult` 六分类；步骤 ⓪ 同文档护栏与 ③ 目标读走接口中性契约（§3.5 时序图） |
+| `ArchiveTransaction.kt` | 归档事务：单次持锁内读源→写归档件→（按路径）清空源，结果五分类（§4.2）；不依赖 Android（批次二去 context） |
 | `CalendarEntryMapper.kt` / `CalendarLauncher.kt` | 添加到日历：标题映射纯函数＋`ACTION_INSERT` 单向预填（零日历权限） |
 | `DuplicateHintThrottle.kt` | 重复内容提示：追加内容与已有条目相同时 Toast 报数；手动输入路径 5 秒节流，分享路径每次报数 |
 | `ShareIntake.kt` | 分享内容判定纯函数：文本／超长／仅文件／无效（`ShareReceiverActivity` 消费） |
@@ -138,7 +141,7 @@ flowchart LR
 | 文件 | 职责 |
 |---|---|
 | `FileRepository.kt` | SP 偏好＋URI 权限＋逻辑 mtime（§6.3）；切换数据文件先校验后提交、切换与回退先消费恢复件（§4.1）；归档文件名生成（两形态＋`_n` 同秒防覆盖，§3.5） |
-| `StorageConfig.kt` | 持久化存储配置的一次快照（`storageConfig()`）＋按它建当前数据文件句柄（`openCurrentDocument`）——界面不缓存存储模式（§4.1） |
+| `StorageConfig.kt` | 持久化存储配置的一次快照（`storageConfig()`）＋当前数据文件句柄的唯一取用点（`openCurrentDocument(context, repository, config)`——注入写后通知 `setFileLastModified`，只留此一个重载）；界面不缓存存储模式（§4.1/§6.3） |
 | `ArchiveRepository.kt` | 归档增删查＋`archiveFileFor` 尾部锚定解析单点（§3.5） |
 | `TopicRepository.kt` | `topics/` 主题文档管理＋`appendo_topics` 元数据＋首次指路旗标＋`renameTopic`（锁内三步、createdAt 保留、失败回滚） |
 | `ThemePreferences.kt` | 外观三态偏好（一律 `commit()` 落盘）＋冷启动窗口主题 |
@@ -157,11 +160,11 @@ flowchart LR
 | `ArchiveDetailScreen.kt` | 归档详情只读页（kind 路由参数保留但主题路径已退役，§1.2） |
 | `EntryInputDialog.kt` / `EntryEditDialog.kt` | 无状态共享对话框（草稿提升宿主、onSave 单源、日历时序归宿主） |
 | `EntrySaveOps.kt` | 共享写盘/出口小件：`tryEditSave`/`tryAppend`/`copyToClipboard`/`validationToast`——两宿主样板单源 |
-| `MoveFlow.kt` | 移入/移出/转移三动词共享状态机：`MoveFlowHolder`＋`MoveOutcomeMapping` 决策映射＋`MoveRestoreDecision` 恢复重推导（§6.4） |
+| `MoveFlow.kt` | 移入/移出/转移三动词共享状态机：`MoveFlowHolder`＋`MoveOutcomeMapping` 决策映射＋`MoveRestoreDecision` 恢复重推导＋共享执行编排 `executeMove`（返 `Job?`）与重载后对账纯函数 `reconcileAfterReload`（§6.4；批次二收口两宿主镜像） |
 | `ArchiveFlow.kt` | 归档共享编排：sealed `ArchiveOutcome` 三分类＋决策映射 `archiveActionFor`＋`runArchive`（调 `util.ArchiveTransaction`）＋词族＋二选一框——主界面/工作区两消费方 |
 | `TopicMoveDialogs.kt` | 移入流程对话框：目标选择/新建命名/同名确认/失败重试/多选预览 |
 | `ArchiveRestore.kt` | 归档恢复：确认框＋`restoreFromFile`（经 `appendMissingEntries` 一次写入，在 IO 线程）＋toast 映射；归档页消费（主题恢复入口已退役） |
-| `MultiSelect.kt` | 多选选中集 `retainedSelection` 纯函数＋contextual 顶栏；`LinkEntry.entryKey` 扩展属性 |
+| `MultiSelect.kt` | 多选选中集 `retainedSelection` 纯函数＋contextual 顶栏（`onMoveIn` 可空缺省——工作区不再传空 lambda）；`LinkEntry.entryKey` 扩展属性 |
 | `SwipeCard.kt` | 滑动手势骨架：右删/左恢复/禁删钳 0；`ArchiveCard`/`TopicCard` 薄包装；振动反馈 internal 共享 |
 | `TopicBadge.kt` | 主题首字标色板派生纯函数（对比度 ≥4.5:1，测试以 WCAG 公式独立复算） |
 | `StateSavers.kt` | 状态保全 Saver 六枚（§6.4）——纯核心禁 import android.* |
@@ -295,12 +298,12 @@ sequenceDiagram
     participant TGT as 目标（主题文档或主文件）
 
     UI->>TX: move(source, target, keys)——Dispatchers.IO 发起
-    Note over TX: synchronized(FileOperationLock) 全程持锁、零挂起点<br/>⓪ 同文档护栏：源===目标或 canonicalPath 相同 → SameDocument（零副作用）
+    Note over TX: synchronized(FileOperationLock) 全程持锁、零挂起点<br/>⓪ 同文档护栏：源===目标，或双方 documentIdentity 非空且相等 → SameDocument（零副作用）
     TX->>SRC: ① readAllWithStatus 读源全文
     Note over TX,SRC: 失败 → SourceReadFailed（源/目标均未动，干净失败）
     SRC-->>TX: 源全文
     Note over TX: ② parse 取所选条目（内容以锁内源读取为准，UI 只传 EntryKey）
-    TX->>TGT: ③ 读目标（FileBased 查 exists() 懒创建起步；SAF 不查 exists——授权失效≠不存在）
+    TX->>TGT: ③ readExistingOrNull()（确定不存在返回 null 懒创建起步；SAF 缺省＝直接读，不查 exists——授权失效≠不存在）
     Note over TX,TGT: 失败 → TargetReadFailed（源未动）
     TGT-->>TX: 目标全文
     Note over TX: ④ 去重（timestamp｜content 键）：<br/>toAdd＝所选−目标已有；skipped＝所选∩目标已有
@@ -334,9 +337,9 @@ sequenceDiagram
 | 进入方式 | 首次启动默认；用户在失效对话框或面板上选「回退默认」 | 首启引导、菜单「自定义目录」（先选「打开已有文件」或「新建文件」）、失效态的「重新选择文件」 |
 | 原子性 | **真原子**（temp+fsync+rename） | **软恢复**（`.bak`／`.pending`，写入协议见 §4.2） |
 
-**构造：持久化配置是唯一真相。** 界面不缓存存储模式与 URI——每次要操作数据文件时调 `FileRepository.storageConfig()` 取一份快照，经 `data.openCurrentDocument` 建句柄（内部走 `MarkdownFileFactory.create`）。此前主界面把这三样缓存在 `remember` 里，分享接收路径回退默认后界面仍拿着旧 URI。**`ShareReceiverActivity` 因需先做 URI 有效性判定而直接实例化两个实现类——改工厂签名或新增存储模式时必须同步检查这里。**
+**构造：持久化配置是唯一真相。** 界面不缓存存储模式与 URI——每次要操作数据文件时经 `data.openCurrentDocument(context, repository)` 现取句柄（重读配置、内部走 `MarkdownFileFactory.create`、注入写后通知）。此前主界面把这三样缓存在 `remember` 里，分享接收路径回退默认后界面仍拿着旧 URI。分享入口的两条分支自批次二（2026-12-07）都经取用点：自定义目录有效时按配置快照；失效时 `clearFileUri()` 后显式传指向默认文件的 `StorageConfig`——**不再直接实例化实现类**，且回退句柄自带写后通知、与主界面同源。
 
-接口成员**以 `util/MarkdownFileOperations.kt` 为准**（勿依本文散文清单），其中易漏的四个：`appendReturningTimestamp`（追加并返回实际写入时间戳——「先落盘再跳日历」时序用）、`deleteEntries`（按 `EntryKey` 批量删除，失败返 null ⟺ 操作未发生）、`appendMissingEntries`（按 key 去重的批量追加，全有或全无，null ⟺ 操作未发生）、`existsCheckDefinitive`（exists() 判定是否权威——§3.5 事务读目标分派的判据）。两实现算法同源（都调 `EntryParser`），差异只在 I/O 原语。
+接口成员**以 `util/MarkdownFileOperations.kt` 为准**（勿依本文散文清单），其中易漏的四个：`appendReturningTimestamp`（追加并返回实际写入时间戳——「先落盘再跳日历」时序用）、`deleteEntries`（按 `EntryKey` 批量删除，失败返 null ⟺ 操作未发生）、`appendMissingEntries`（按 key 去重的批量追加，全有或全无，null ⟺ 操作未发生）、`documentIdentity`／`readExistingOrNull`（批次二中性契约，2026-12-07 替代已删除的 `existsCheckDefinitive`——物理文档身份比对与事务目标读，§3.5）。两个危险默认实现（丢时间戳的 `appendEntry`、报不出 `failed` 的 `readAllWithStatus`）已删、改抽象成员。算法在 `BaseMarkdownFile` 模板基类只写一遍，两实现差异只剩 `*Locked` 协议钩子与 I/O 缝。
 
 **自定义目录访问不了时，两个入口的处置不同：**
 
@@ -363,7 +366,7 @@ sequenceDiagram
 **默认模式（真原子）** `FileBasedMarkdownFile.atomicWrite`：
 同目录临时文件（避免跨文件系统 rename EXDEV；命名 `<文件名>.tmp_<随机数>.tmp`，不以 `.md` 结尾——崩溃残留不会被当成主题或归档）→ 写入 + `fd.sync()` → `renameTo`，rename 失败退化为直接覆写；写前清理上次崩溃残留的孤儿临时件（只清符合本文件命名规则的那些）。建临时件、写入、改名各段的异常都在内部吞为 false。rename 路径下任何时刻崩溃，文件要么是旧内容要么是新内容（覆写退化分支除外——该分支覆写中崩溃可能半写，罕见）。
 
-**SAF 模式（软恢复）** `SafMarkdownFile`：SAF 无原子重命名能力，承诺降级为——崩溃或断电后回滚到上一次确认良好的状态；最近一次未完成的写入可能丢失，文件不停在半写状态。恢复件（`.bak` 备份、`.pending` 标记）存应用私有目录，文件名按 URI 哈希派生。
+**SAF 模式（软恢复）** `SafMarkdownFile`：SAF 无原子重命名能力，承诺降级为——崩溃或断电后回滚到上一次确认良好的状态；最近一次未完成的写入可能丢失，文件不停在半写状态。恢复件（`.bak` 备份、`.pending` 标记）存应用私有目录，文件名自批次二（2026-12-07，TD-090）起按 URI 字符串的 SHA-256 前 8 字节（16 位小写十六进制）派生——两个 URI 同 32 位哈希互串的问题就此消除；升级前落盘的旧名（32 位带符号整数）恢复件不再新建，仅按同表惰性兼容消费（见下「两阶段双前缀判定」）。
 
 **写路径**（持锁，`safAtomicWrite`）：
 
@@ -387,6 +390,8 @@ sequenceDiagram
 
 **恢复不了**时主文件内容不可信：读按失败上报（界面进失效态，不显示内容）、写入一律中止、恢复件不删。它不会自愈——备份不可信时没有安全的自动出口，出口是失效态上的「重新选择文件／回退默认」，用户也可经文件管理器自行处置原文件。只在存储本身损坏、或断电恰好落在备份落盘中途时出现。
 
+**两阶段双前缀判定**（2026-12-07，TD-090）：上表对「新名」「旧名」两套恢复件各套用一次——第一阶段**只读预检**（任一套备份不可信即整体恢复不了：不碰主文件、不删标记、不记提示，两套原样保留）；第二阶段清理无效标记后**至多一次**主文件回写（仅旧名需回写时用旧名 `.bak`，其余含双需回写都用新名一次——双 `.pending` 并存只在「降级再升级」后出现，两套写前内容同源，次序不影响结果）。清理顺序固定先 `.pending` 后 `.bak`；旧名 `.bak` 删除失败以 runCatching 隔离、不逆转结局；写成功后与释放时顺带清理旧名孤立 `.bak`（读路径与 `initHeader` 直写不清扫）。
+
 **提示归属**（2026-12-01，TD-095）：回滚由哪次读完成不确定——启动期列表刷新与旧数据隔离迁移并发读同一个数据文件，写路径读前也会回滚。只看「本次读的 `recovered`」会丢提示（真机 18 次回滚只提示 4 次）。所以回滚完成时在进程内记一笔「有回滚没告知」，由之后的列表刷新经 `ReadResult.takeRecoveryNotice()` 取走并提示：本次读完成了回滚、或此前有一次没被带走 → 提示，取到即清（一次回滚只提示一次）。标志按进程记、不分数据文件，不落盘；拒绝回滚与回写失败不记提示。
 
 > 以上写入协议 2026-11-26 落地（此前 `.bak` 不 fsync、不记字节数：断电可能留下「标记在、备份没落盘」，下次读会把空备份盖到主文件上；回写失败会删标记，把半写内容固化）。断电安全无法实测，正确性靠上面的状态论证与 `SafMarkdownFileTest` 对各分支的覆盖；目录项落盘失败（`Os.fsync` 报错被忽略）时仍有极小窗口（debt-tracker TD-091）。 三态论证还有一个前提（2026-11-27 补记）：第 3 步主文档的写入已经落盘——`fd.sync()` 生效，或 provider 自行保证。本机存储类 provider 满足。`sync` 不生效的 provider（经管道或代理描述符承接写入）上，标记删除后断电，主文档可能停在旧内容或半写状态，且没有标记可回滚；进程被杀不受影响（写入中途被杀时标记还在，下次读回滚）。残余，登记 debt-tracker TD-093；provider 的实际行为待 `background/saf-poc-spike.md` 验证（TD-005）。
@@ -409,7 +414,7 @@ sequenceDiagram
 
 ### 4.3 并发：FileOperationLock
 
-`MarkdownFileOperations.kt` 里的全局 `object`。**接口全部成员**（含 `deleteEntries` 等后增成员，及 SAF 的 `ensureConsistent`）都 `synchronized(FileOperationLock)`——核对时以接口文件为准，勿依任何枚举清单。
+`MarkdownFileOperations.kt` 里的全局 `object`。**接口全部成员**都 `synchronized(FileOperationLock)`——批次二（2026-12-07）起加锁收口在 `BaseMarkdownFile` 的 final 模板方法里（子类只实现无锁 `*Locked` 钩子），核对时以基类与接口文件为准，勿依任何枚举清单。
 
 - 为什么是全局对象而不是实例锁：`MainScreen` 与 `ShareReceiverActivity` 各自 new 实例，实例锁挡不住跨实例并发。
 - 为什么读也要持锁：SAF 读前要做恢复判定（读本身有写副作用）；且 read-modify-write 语义要求读到的不是半写状态。
@@ -459,7 +464,7 @@ flowchart TD
     W3 --> LOCK
     LOCK --> IMPL
     IMPL --> FILE
-    FILE -- "写点成功后 setFileLastModified(now)" --> MTIME
+    FILE -- "句柄写盘成功后 onWritten → setFileLastModified(now)（仅当前文档句柄带回调）" --> MTIME
     MTIME --> POLL
 ```
 
@@ -471,7 +476,7 @@ flowchart TD
 
 ### 6.3 列表刷新：2 秒轮询 + 逻辑 mtime
 
-`MainScreen` 每 2 秒比对 `FileRepository.getFileLastModified()`——注意这是**存在 SP 里的逻辑时间戳**（应用每次写完调 `setFileLastModified(now)`），不是文件系统 mtime。效果：本应用各入口（分享接收、手动输入）的写入都会被轮询捕获；**外部编辑不会触发刷新**（与"不支持外部编辑"的立场一致）。该 mtime 由**各写点手工调用**维护（主列表写点在 `MainScreen`——手动输入/编辑/删除、移入事务成功与 `SourceDeleteFailed`（后者源可能已部分移除，立即主动刷新）；分享写入在 `ShareReceiverActivity`；恢复路径在 `ui/ArchiveRestore`（归档页；只在确有追加时补调）；**工作区移出方向**在 `TopicWorkspaceScreen`——条目回主文件时补调）——**新增写入路径必须补调**，否则列表不刷新。v1.4 新写盘点口径：**主题文档（`topics/`）写入不触发主文件 mtime**（不同文件，主题页自身导航加载）；「归档并清空」清空成功后改调 `clearFileLastModified()`（清键驱动下轮轮询重读——文件已空、清键语义更准）＋`refreshEntryCount()`，「只归档」主文件未动不调。切换数据文件与「回退默认」后同样清键并主动刷新（§4.1）。
+`MainScreen` 每 2 秒比对 `FileRepository.getFileLastModified()`——注意这是**存在 SP 里的逻辑时间戳**（应用每次写完调 `setFileLastModified(now)`），不是文件系统 mtime。效果：本应用各入口（分享接收、手动输入）的写入都会被轮询捕获；**外部编辑不会触发刷新**（与"不支持外部编辑"的立场一致）。该 mtime 由**「当前文档」句柄的写后回调**维护（批次二起，TD-063/064：`BaseMarkdownFile.onWritten` 经 `data.openCurrentDocument` 注入 `setFileLastModified`——写盘成功即触碰；免写（无命中／未命中／全部已存在）、读失败中止、写失败均不触碰；回调异常 runCatching 隔离不逆转写结果）。分享写入、归档恢复、移入事务、编辑删除等主文件写点都不再手工补调——句柄自己通知。仍手工维护的只剩三处「清键＋显式刷新」：归档并清空的善后（`clearFileLastModified`——`clear()` 触发通知后由善后清键，键的终值与现状一致）、切换数据文件、回退默认。主题文档/归档件的句柄不带回调、不该刷主列表。**新增主文件写入路径不须补调**——句柄经取用点取得即可；不经取用点的句柄写的是别的文件、本就不该刷主列表。v1.4 新写盘点口径：**主题文档（`topics/`）写入不触发主文件 mtime**（不同文件，主题页自身导航加载）；「归档并清空」清空成功后改调 `clearFileLastModified()`（清键驱动下轮轮询重读——文件已空、清键语义更准）＋`refreshEntryCount()`，「只归档」主文件未动不调。切换数据文件与「回退默认」后同样清键并主动刷新（§4.1）。
 
 ### 6.4 UI 状态保全（v1.6.1，2026-11-20）
 
@@ -489,7 +494,7 @@ Activity 重建（uiMode 深浅切换等）与 SavedInstanceState 恢复路径�
 
 | 层 | 现状 | 说明 |
 |---|---|---|
-| 纯 JVM 单测 | ✅ 主体（382 用例） | `EntryParserTest`、`CalendarEntryMapperTest`、`DuplicateHintThrottleTest`、`FileBasedMarkdownFileTest`（mock Context）、`FileRepositoryFirstLaunchTest`、`MarkdownParserTest`（parseMarkdownEntries 薄包装，K5 对应）、`ArchiveRestoreDeduplicationTest`、`EntryDeletionIntegrationTest`；v1.4~v1.6.1 增 `TopicMoveTransactionTest`、`TopicRepositoryTest`、`MoveOutcomeMappingTest`、`ArchiveOutcomeMappingTest`、`MultiSelectTest`、`SecondLevelEquivalenceTest`、`StateSaversTest`/`MoveFlowHolderRestoreTest`/`MoveRestoreDecisionTest`（状态保全纯核心）；**架构评审批次一（2026-11-26）增** `EntryParserIntegrityTest`、`FileBasedMarkdownFileIntegrityTest`、`SafMarkdownFileTest`（经 I/O 缝＋临时目录恢复件，覆盖写入协议与恢复判定全部分支）、`ArchiveTransactionTest`、`ShareIntakeTest`、`StorageAccessDecisionTest`、`FileRepositorySwitchTest`、`FileRepositoryStorageTest`、`EntryKeySaverTest`；`EntryDeletionIntegrationTest`／`ArchiveRestoreDeduplicationTest` 重写为直调生产路径，`ExportFormatTest` 补字符级出口检查；**验收缺陷修复（2026-12-01）增** `MoveRestoreDecisionTest` 的流程步补数 8 例、`SafMarkdownFileTest` 的回滚提示 5 例、`ArchiveOutcomeMappingTest` 的主题归档文案 3 例 |
+| 纯 JVM 单测 | ✅ 主体（433 用例／37 类，2026-12-07 批次二后） | `EntryParserTest`、`CalendarEntryMapperTest`、`DuplicateHintThrottleTest`、`FileBasedMarkdownFileTest`（真 FS＋I/O 缝注入）、`FileRepositoryFirstLaunchTest`、`MarkdownParserTest`（parseMarkdownEntries 薄包装，K5 对应）、`ArchiveRestoreDeduplicationTest`、`EntryDeletionIntegrationTest`；v1.4~v1.6.1 增 `TopicMoveTransactionTest`、`TopicRepositoryTest`、`MoveOutcomeMappingTest`、`ArchiveOutcomeMappingTest`、`MultiSelectTest`、`SecondLevelEquivalenceTest`、`StateSaversTest`/`MoveFlowHolderRestoreTest`/`MoveRestoreDecisionTest`（状态保全纯核心）；**架构评审批次一（2026-11-26）增** `EntryParserIntegrityTest`、`FileBasedMarkdownFileIntegrityTest`、`SafMarkdownFileTest`（经 I/O 缝＋临时目录恢复件，覆盖写入协议与恢复判定全部分支）、`ArchiveTransactionTest`、`ShareIntakeTest`、`StorageAccessDecisionTest`、`FileRepositorySwitchTest`、`FileRepositoryStorageTest`、`EntryKeySaverTest`；`EntryDeletionIntegrationTest`／`ArchiveRestoreDeduplicationTest` 重写为直调生产路径，`ExportFormatTest` 补字符级出口检查；**验收缺陷修复（2026-12-01）增** `MoveRestoreDecisionTest` 的流程步补数 8 例、`SafMarkdownFileTest` 的回滚提示 5 例、`ArchiveOutcomeMappingTest` 的主题归档文案 3 例；**架构评审批次二（2026-12-07）增** `WriteNotifyTest`（写后通知矩阵，两后端）、`BaseMarkdownFileTest`（双后端等价契约）、`MoveExecutionTest`（共享编排与取消语义）、`ReloadReconcileTest`（重载对账全组合）四个新类，另有退化覆写/临时件自删 2 例、身份契约 3 例、恢复件双前缀矩阵 9 例、通知落点 3 例随批 |
 | Robolectric | ⚠️ 依赖已声明，当前环境跑不了（android-all jar 下载失败，TD-003） | FileBased 与 SAF 路径都用纯 JVM 覆盖（后者经 I/O 缝） |
 | Instrumented | ⚠️ 源集未建（`src/androidTest` 不存在） | 真实 provider 的行为（授权失效、各家文档选择器差异）与界面失效态靠 **qa 包真机验证**（见下「真机验收」行；清单见 `plans/completed/data-integrity-plan.md` §3） |
 | 真机验收（qa 包） | ✅ 脚本化——测试子项目 `qa/` | 只有在设备上才成立的判据：真实 provider 的授权失效、系统文件选择器、软恢复、进程死亡。用例与判据的唯一权威源是 `qa/test-cases.md`；驾驭库 `qa/lib/`，按批次归档的验收脚本 `qa/suites/`。操作手册与红线见 [`qa/README.md`](../qa/README.md) |
@@ -526,7 +531,7 @@ python -I qa/lib/selftest.py                                    # qa/ 驾驭库�
 | K12 | SAF 授权丢失（覆盖安装清授权；realme 实测 `takePersistableUriPermission` 未持久化）→ 静默空列表、分享数据"无声分家" | ✅ 已修复（v1.2.2，TD-021）：读失败+SAF 弹「数据文件访问已失效」对话框（重选/回退）；分享失效明示；真机活体验收。2026-11-26 起启动期判定不可访问也不再自动回退（specs 108，§4.1）。2026-11-30 实测补注：RMX3560／Android 14 上同包 `adb install -r` 后持久化授权**保留**（「覆盖安装清授权」这一触发在该机未复现）；失效路径改以「文件被移走」触发验证，对话框、两个出口均通过 |
 | K13 | 归档详情残留活动文件的提醒徽标（快照视图语义错位） | ✅ 已修复（v1.2.2，真机验收发现）：readOnly 视图不渲染徽标 |
 
-架构评审批次一（2026-11-26）修复的 TD-057~085 及各自状态见 [plans/debt-tracker.md](./plans/debt-tracker.md) 的结项登记；仍开着的：「当前文档」单点归属的余下部分（TD-063~066，批次二）、恢复件文件名的哈希碰撞未防护（TD-090）、旧版本残留的 `.tmp_<随机>.md` 孤儿件不按新规则清理（TD-092），以及 TD-082/083/086/087。2026-11-27 新登记：SAF 写入协议断电安全的前提未验证（TD-093，§4.2 注）。2026-11-30 真机验收新登记的三条存量缺陷——「移入主题」目标选择框经 Activity 重建后目标列表为空（TD-094，§6.4）、SAF 软恢复的提示在冷启动时可能丢失（TD-095，§4.2）、主题归档文案在设计、实现、用例三处不一致（TD-096）——已于 2026-12-01 修复（提交 `607eb15`、`174a284`、`cc25407`），2026-12-02 真机回归通过（计划 §4／§5）。结项登记与遗留见 [plans/debt-tracker.md](./plans/debt-tracker.md) 文末。
+架构评审批次一（2026-11-26）修复的 TD-057~085 及各自状态见 [plans/debt-tracker.md](./plans/debt-tracker.md) 的结项登记；批次二「当前文档单点归属与存储重构」（TD-063~066、TD-084、TD-090，连同 TD-020 ④）已于 2026-12-07 代码落地（JVM 433 绿；真机受影响面回归待执行——`plans/active/batch2-refactor-plan.md`），结项登记见 debt-tracker 文末。仍开着的：旧版本残留的 `.tmp_<随机>.md` 孤儿件不按新规则清理（TD-092），以及 TD-082/083/086/087。2026-11-27 新登记：SAF 写入协议断电安全的前提未验证（TD-093，§4.2 注）。2026-11-30 真机验收新登记的三条存量缺陷——「移入主题」目标选择框经 Activity 重建后目标列表为空（TD-094，§6.4）、SAF 软恢复的提示在冷启动时可能丢失（TD-095，§4.2）、主题归档文案在设计、实现、用例三处不一致（TD-096）——已于 2026-12-01 修复（提交 `607eb15`、`174a284`、`cc25407`），2026-12-02 真机回归通过（计划 §4／§5）。结项登记与遗留见 [plans/debt-tracker.md](./plans/debt-tracker.md) 文末。
 
 ### 8.2 对用户的约束声明（README 同步）
 
@@ -612,11 +617,11 @@ python -I qa/lib/selftest.py                                    # qa/ 驾驭库�
 - 动了切换数据文件／回退默认：先消费恢复件，消费不了不得删（`releaseRecoveryFiles`，§4.2）
 - 界面要提示「已从备份恢复」时经 `takeRecoveryNotice()` 取，不直接读本次读的 `recovered`（§4.2「提示归属」，TD-095）
 - 动了 `FileRepository` 的配置读写：界面侧不得缓存存储模式，句柄经 `openCurrentDocument` 现取（§4.1）
-- `ShareReceiverActivity` 直接实例化的路径是否受影响（§4.1）
+- 分享入口两条分支都经 `openCurrentDocument` 取句柄（§4.1）——改取用点或工厂签名时核对这里
 
 **动了 UI / 内容出口**
 - 新的内容出口走 `stripIsolationMarkers` 或经 `parse` 产物（§3.3 出口表）
-- 新写入路径补调 `setFileLastModified`（§6.3），否则列表不刷新
+- 新写入路径的句柄须经 `data.openCurrentDocument` 取得（写后通知自动触碰刷新键）；不经取用点的句柄（主题/归档）不得触碰主列表刷新（§6.3）
 - 新增耗时操作不落在主线程同步 I/O（对照 §6.1 清单，只减不增）
 - 动了共享组件（`EntryListScreen`/`SwipeCard` 等）→ 逐宿主核对（主列表/归档详情/主题详情/工作区），readOnly 页语义是否仍成立
 - 单条编辑／删除一律按 `EntryKey` 寻址，不新增按时间戳的入口（§3.2）
