@@ -2,12 +2,12 @@
 
 | 项 | 值 |
 |---|---|
-| 更新日期 | 2026-12-04 |
-| 主线基线 | `main` @ `22e579b`（v1.6.2 代码在 `18d82e2`，tag `v1.6.2`，versionCode 15，已推远端） |
-| 当前工作分支 | `qa-and-batch2-design`（从 `main @ 22e579b` 切出并推送远端；**`main` 未动**） |
+| 更新日期 | 2026-12-07 |
+| 主线基线 | `main`（v1.6.2 代码在 `18d82e2`，tag `v1.6.2`，versionCode 15）——2026-12-07 起 `qa/` 测试子项目、架构地图、批次二设计 v0.2 与裁定落地已全部快进合入 `main` 并推送远端 |
+| 当前工作分支 | 编码分支 `batch2-refactor`（计划确认后从 `main` 切出；`qa-and-batch2-design` 已完成使命，删否待定） |
 | JVM 测试基线 | 382 用例 / 0 失败 / 0 跳过（33 个测试类，`--rerun`） |
-| 批次二性质 | **纯重构（行为等价）**——不改 `docs/specs.md`，不引入新功能，与现状的 6 条细微差异见设计文档 §11 |
-| 当前所处门禁 | **SDLC 阶段 2 设计确认门**（`qa/` 落地＋审计修复、HTML 架构地图、批次二设计 v0.2 均已完成；待用户裁定 §2 两批事项后进入阶段 3 计划与编码） |
+| 批次二性质 | **纯重构（行为等价）**——不改 `docs/specs.md`，不引入新功能，与现状的 6 条细微差异见设计文档 §11（Δ2 经用户裁定接受为顺带修复） |
+| 当前所处门禁 | **SDLC 阶段 3 计划确认门**——设计 v0.2 已定稿、§2 四项裁定已落（2026-12-07）；`docs/plans/active/batch2-refactor-plan.md` 待用户确认后开分支编码 |
 
 > **给冷启动新会话**：本文自包含，不依赖旧机器的本地临时目录或私人记忆文件。换机 clone 仓库并切到 `qa-and-batch2-design` 分支后，按 §6 剧本即可无损接续。批次二收尾归档时按本仓库清理口径删除本交接件。
 
@@ -15,7 +15,7 @@
 
 ## 1. 当前进度快照（2026-12-04）
 
-工作分支 `qa-and-batch2-design` 上当前包含解耦的提交（方便后续把 `qa/` 与批次二分别或合并合入 `main`）：
+以下提交于 2026-12-04 起在 `qa-and-batch2-design` 分支上积累、2026-12-07 经用户裁定（§2 B2）全部快进合入 `main` 并推送远端；`main` 即当前完整状态：
 
 1. **提交 1（`a713b75`）— 独立测试子项目 `qa/` 落地＋交互式架构地图**（未动应用源码）：
    - 建立 `qa/` 测试子项目：`docs/test-cases.md` → `qa/test-cases.md`、`scripts/t27-seed-topics.sh` → `qa/lib/seed-topics.sh`（均 `git mv` 保留历史），收编真机驾驭库 `qa/lib/`、批次一脚本 64 份 `qa/suites/batch1-data-integrity/`、发布核对脚本 3 份 `qa/release/`、门禁工具 `qa/tools/tc_index.py`、手册 `qa/README.md`、目录说明 `qa/CLAUDE.md`、`.gitattributes`（`qa/**/*.sh text eol=lf`）与全仓库路径随动。
@@ -36,29 +36,18 @@
 
 ---
 
-## 2. 冷启动开局即需用户裁定的两批事项
+## 2. 用户裁定记录（2026-12-07，已落盘，勿重议）
 
-以下两批事项在换机前已整理完但用户尚未逐条拍板。新会话开局先向用户确认，**拿到裁定前不修改 `main`、不写计划、不进编码**。
+四项裁定全部按建议执行，冷启动会话无须再问：
 
-### A. 批次二设计 v0.2（`docs/design/batch2-refactor-design.md` §13 开放问题）
-
-| # | 问题 | 建议（三方评审后收敛） |
+| # | 裁定 | 落地位置 |
 |---|---|---|
-| Q1 | Δ2（移出时源删失败，主列表现在会刷新）接受为顺带修复，并给 TC-047 **补一步（失败态返回主列表看条目随即出现，先红后绿）＋一句判据**吗？ | 同意（现行步骤停在工作区观察不到主列表） |
-| Q2 | `FileBasedDocumentIo` 按 9 原语切（含 `createTemp`＋`writeAndSync` 拆分，连临时件写失败自删与 TD-020 ④ 一并覆盖），还是只给一个 `writeAtomic`？ | 按 9 原语切 |
-| Q3 | TD-090 旧名恢复件采用按 URI 的两阶段惰性消费与清理、不做启动期全局清扫，可以吗？ | 可以 |
-| Q4 | 删除只传配置快照的 `openCurrentDocument(context, config)` 重载，并把 `MarkdownFileFactory` 收窄为 `internal`？ | 删除并收窄 |
-| Q5 | 共享编排做成 `ui/MoveFlow.kt` 顶层函数（`CoroutineScope.executeMove` 返 `Job?`），还是塞进 `MoveFlowHolder`？ | 顶层函数 |
-| Q6 | 新增 4 个测试类命名与挂接：`util/WriteNotifyTest`（→TC-056）、`util/BaseMarkdownFileTest`（→TC-117）、`ui/MoveExecutionTest`（→TC-102/050）、`ui/ReloadReconcileTest`（→TC-105）？ | 同意 |
-| 整体 | 设计文档 `docs/design/batch2-refactor-design.md` v0.2 是否确认定稿，进入 SDLC 阶段 3 制定 `docs/plans/active/batch2-refactor-plan.md`？ | 待用户确认 |
+| A | 设计 v0.2 **定稿**；§13 Q1~Q6 全按建议——Q1 接受 Δ2 顺带修复并给 TC-047 补一步＋一句判据；Q2 `FileBasedDocumentIo` 按 9 原语切（顺带闭 TD-020 ④）；Q3 TD-090 旧名恢复件按 URI 两阶段惰性消费；Q4 删两参 `openCurrentDocument` 重载＋`MarkdownFileFactory` 收窄 `internal`；Q5 `executeMove` 做成 `ui/MoveFlow.kt` 顶层函数（返 `Job?`）；Q6 新增 `WriteNotifyTest`／`BaseMarkdownFileTest`／`MoveExecutionTest`／`ReloadReconcileTest` 并挂 TC-ID | `docs/design/batch2-refactor-design.md` 修订记录（2026-12-07 行） |
+| B1 | `CLAUDE.md` 三处改动（根 `CLAUDE.md` 路径随动、测试目录 `CLAUDE.md` 路径随动、新建 `qa/CLAUDE.md`）**确认保留** | 已随 `a713b75` 入库 |
+| B2 | `qa-and-batch2-design` 分支提交**合入 `main`**（含 2026-12-07 裁定落地提交），`main` 快进并推送 | 本仓库 git 历史 |
+| B3 | 用例目录口径：①总数以 `tc_index.py check` 实数为准（当前 103 条表行）；②TC-051 标 **P0**；③`qa/README.md` 7 条红线认可 | `qa/test-cases.md` 修订记录 v1.3.8 |
 
-### B. `qa/` 测试子项目与架构地图的收尾确认
-
-| # | 事项 | 现状与建议 |
-|---|---|---|
-| B1 | **`CLAUDE.md` 三处改动确认**（按规范「任何 `CLAUDE.md` 更新需经用户同意」——此前按用户回「Keep moving」执行，现待显式确认保留或撤回） | ① 根 `CLAUDE.md` 3 处 `test-cases.md` 路径与目录说明随动；② `Appendo/src/test/.../CLAUDE.md` 1 处路径随动；③ 新建 `qa/CLAUDE.md` |
-| B2 | **分支合并策略** | 当前提交 1（`qa/`＋架构地图）与提交 2（设计草案＋交接）都在分支 `qa-and-batch2-design` 上。请定：是否先把提交 1 合入 `main`，再从 `main` 切 `batch2-refactor` 推进批次二；还是继续在当前分支推进，等批次二全部做完再合并？ |
-| B3 | **用例目录口径** | ① 用例总数以 `tc_index.py check` 实数 **103**（现行 102＋退役 1）为准，替代历代手记的 100（差额 3 条全在 09x 段）；② **TC-051**（分享文本主路径，段标题写 P0/P1 行内未标）明确标为 **P0**；③ 确认 `qa/README.md` 整理成文的 **7 条红线**无须增删 |
+TC-047 的步骤与判据补充（A/Q1 已确认的内容）按设计 §12 在批次编码 S9 的用例目录同步时落进 `qa/test-cases.md`。
 
 ---
 
@@ -162,8 +151,5 @@ bash -n qa/lib/seed-topics.sh qa/lib/waitidle.sh
 
 1. **读文档**：读本文件、`CLAUDE.md`、`docs/design/batch2-refactor-design.md`（v0.2）。
 2. **验环境**：跑 §3.2 的自检命令，确认新机 JDK/SDK/Python/Gradle 基线全绿。
-3. **过门禁**：向用户呈交 §2 的 **A（设计 v0.2 与 Q1–Q6）** 和 **B（`qa/` 与分支策略、口径）**，等用户裁定。
-4. **进执行**：
-   - 按 B 裁定处理 `CLAUDE.md`、TC-051/总数口径与分支合并；
-   - 按 A 裁定定稿 `docs/design/batch2-refactor-design.md`（若 Q1–Q6 有微调则先落盘），随即进入 **SDLC 阶段 3** 制定 `docs/plans/active/batch2-refactor-plan.md`（用 `python -I qa/tools/tc_index.py gate ...` 生成真机门禁清单贴入计划）；
-   - 计划经用户确认后，按设计 §10 的 **S1–S9** 逐提交落地、每步全量 JVM `--rerun` 先绿后进，再在 `qa` 包上执行受影响面真机回归、同步 §12 文档与债务、归档计划并删除本交接件。
+3. **过门禁**：设计定稿与 §2 四项裁定均已完成（2026-12-07）——向用户呈交 `docs/plans/active/batch2-refactor-plan.md`，等计划确认。
+4. **进执行**：计划确认后从 `main` 切分支 `batch2-refactor`，按设计 §10 的 **S1–S9** 逐提交落地、每步全量 JVM `--rerun` 先绿后进；S9 完成后装 `qa` 包执行 §3 真机受影响面回归（装机触发 realme 安装防护时锁屏密码由用户输入）；随后同步设计 §12 文档与债务、归档计划到 `docs/plans/completed/` 并删除本交接件。

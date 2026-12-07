@@ -1,6 +1,6 @@
 # 当前文档单点归属与存储重构设计（架构评审落地·批次二）
 
-> **状态**：**草案 v0.2（三方评审修订版，2026-12-04）**——已完成架构师／资深工程师／资深测试三角色独立读码评审与修订，待用户确认设计并裁定 §13 开放问题。未开分支，未动应用代码。
+> **状态**：**定稿 v0.2（2026-12-04 三方评审修订，2026-12-07 经用户确认）**——§13 开放问题 Q1~Q6 全部按建议裁定（见修订记录）。未开分支，未动应用代码；进入 SDLC 阶段 3 制定计划。
 > **归属**：2026-11-25 四角色架构设计评审的落地批次二。评审记录 `docs/plans/completed/arch-review-handoff.md`；债务 `docs/plans/debt-tracker.md` TD-063～066、TD-084、TD-090；续接入口 `docs/plans/active/batch2-refactor-handoff.md`（§2 范围、§3 已裁定事项）。
 > **性质**：纯重构，行为等价。不改需求（`docs/specs.md` 不动），不改对外判据；与现状有出入的地方逐条列在 §11，经用户确认才算数。
 > **计划**：设计确认后制定 `docs/plans/active/batch2-refactor-plan.md`。
@@ -10,6 +10,7 @@
 |---|---|---|
 | 2026-12-03 | Claude | v0.1 初稿：读码实证（9 处手工刷新调用逐处定位、8 处平台相关注入逐处清点）、9 项设计决策、写后回调对照表、TD-090 升级兼容状态表、两宿主收口、测试设计、分步提交顺序、行为差异清单、开放问题 |
 | 2026-12-04 | Claude ＋ 三方评审 | v0.2 评审修订（架构师／资深工程师／资深测试并行读码评审）：① TD-090 双前缀恢复改两阶段判定（只读预检→单次回写），补齐清理顺序、异常隔离、UTF-8 小写 hex 编码与 `releaseRecoveryFiles` 返回契约；② `BaseMarkdownFile` 统一收口 `FileOperationLock` 模板方法与 `runCatching` 隔离的 `notifyWritten()`，明确 `public abstract class` 可见性；③ `SafMarkdownFile` 次构造补 `documentIdentity` 并为两后端加命名空间前缀（`file:`/`saf:`）；④ `FileBasedDocumentIo` 消除对 `FileBasedMarkdownFile` 常量的反向依赖，并拆 `createTemp`＋`writeAndSync`（9 原语）消除最后一条不可测清理路径，`FlakyFileIo` 拆独立开关并记调用计数；⑤ `executeMove` 明确返回 `Job?`、防重入、**禁在取消路径复位 `executing`**（守 TD-051）、隔离 `firstMoveGuide` 异常，并同步 `MoveOutcomeMapping` 对 Δ2 的 `refreshMain`；⑥ 收窄 `MarkdownFileFactory` 为 `internal`、消除分享回退分支的并发重读竞态；⑦ 补齐 §9.4 真机面数据安全用例、修正 Δ2 在 TC-047 的步骤补法、校准 §1.3 口径 5 机检命令、§8/§9.2/§10/§12 漏项与测试类改名 `BaseMarkdownFileTest` |
+| 2026-12-07 | Yiyue | **定稿确认**：§13 Q1~Q6 全部按建议裁定——Q1 接受 Δ2 顺带修复并给 TC-047 补一步＋一句判据；Q2 `FileBasedDocumentIo` 按 9 原语切（顺带闭 TD-020 ④）；Q3 TD-090 旧名恢复件按 URI 两阶段惰性消费、不做启动期全局清扫；Q4 删两参 `openCurrentDocument` 重载并把 `MarkdownFileFactory` 收窄为 `internal`；Q5 `executeMove` 做成 `ui/MoveFlow.kt` 顶层函数（返 `Job?`）；Q6 四个新测试类按 §9.1 命名落位并挂 TC-ID。进入阶段 3 计划 |
 
 **权威输入**：`debt-tracker.md` TD-063～066／084／090（缺陷事实与用户裁定）＞ `docs/architecture.md` §3／§4／§6（现状）＞ `qa/test-cases.md` v1.3.7（判据与门槛）＞ handoff §3（已裁定勿重议）＞ `CODINGRULES.md`（编码纪律）。
 
@@ -742,7 +743,7 @@ S2 排在 S4 之前：先把写失败用例变成三个平台都真正执行，�
 
 ---
 
-## 13. 开放问题（需要用户裁定）
+## 13. 开放问题（已裁定：2026-12-07 用户确认，Q1~Q6 全按「建议」列）
 
 | # | 问题 | 建议（三方评审后收敛） | 不采纳时的代价 |
 |---|---|---|---|
