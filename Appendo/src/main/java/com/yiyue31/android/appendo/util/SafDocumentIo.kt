@@ -11,6 +11,7 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStreamReader
+import java.security.MessageDigest
 
 /**
  * SAF 文档 I/O 缝（架构评审批次一，TD-057）：[SafMarkdownFile] 的算法骨架（软恢复、写入协议、按 key 寻址）
@@ -90,17 +91,31 @@ internal class AndroidSafDocumentIo(
 }
 
 /**
- * SAF 软恢复件的命名（应用私有目录，按 URI 哈希派生）：`appendo_saf_<哈希>_bak` 与 `…_pending`。
- * [SafMarkdownFile] 与 `data.FileRepository` 共用这一处定义。
+ * SAF 软恢复件的命名（应用私有目录，按 URI 派生）：`appendo_saf_<前缀>_bak` 与 `…_pending`。
+ * [SafMarkdownFile] 与测试造数共用这一处定义。
+ *
+ * 批次二（TD-090）：新名用 URI 字符串的 **SHA-256 前 8 字节（16 位小写十六进制）**——两个 URI 同
+ * 32 位哈希且其一留有未消费恢复件时互串的问题就此消除；旧名（32 位带符号整数）**不再用于新建**，
+ * 仅作为兼容前缀消费升级前已落盘的恢复件（[legacyPrefixFor]）。两种形态不会撞：hex 定长 16 位含 a-f，
+ * 整数最多 11 个字符且不含字母。
  */
 internal object SafRecoveryFiles {
     const val PREFIX = "appendo_saf_"
     private const val BACKUP_SUFFIX = "bak"
     private const val PENDING_SUFFIX = "pending"
 
-    fun prefixFor(uriHash: Int): String = PREFIX + uriHash + "_"
-    fun backup(dir: File, uriHash: Int): File = File(dir, prefixFor(uriHash) + BACKUP_SUFFIX)
-    fun pending(dir: File, uriHash: Int): File = File(dir, prefixFor(uriHash) + PENDING_SUFFIX)
+    /** 新名（批次二起）：`SHA-256(uriString 的 UTF-8 字节)` 前 8 字节转 16 位小写十六进制。 */
+    fun prefixFor(uriString: String): String =
+        PREFIX + MessageDigest.getInstance("SHA-256")
+            .digest(uriString.toByteArray(Charsets.UTF_8))
+            .copyOfRange(0, 8)
+            .joinToString("") { "%02x".format(it) } + "_"
+
+    /** 旧名（兼容升级前落盘的恢复件；不再用于新建）：32 位带符号整数的十进制形态。 */
+    fun legacyPrefixFor(uriHash: Int): String = PREFIX + uriHash + "_"
+
+    fun backup(dir: File, prefix: String): File = File(dir, prefix + BACKUP_SUFFIX)
+    fun pending(dir: File, prefix: String): File = File(dir, prefix + PENDING_SUFFIX)
 }
 
 /** 目录项落盘（Android 专有，经 I/O 缝注入 JVM 测试）：新建/删除文件的目录项须 fsync 目录才持久。 */

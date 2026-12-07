@@ -445,8 +445,8 @@ class TopicMoveTransactionTest {
             override fun exists(): Boolean = true
         }
         val dir = sourceFile.parentFile!!
-        val a = SafMarkdownFile(io, dir, 1, documentIdentity = "saf:same-uri") { }
-        val b = SafMarkdownFile(io, dir, 1, documentIdentity = "saf:same-uri") { }
+        val a = SafMarkdownFile(io, dir, SafRecoveryFiles.prefixFor("content://same/uri"), documentIdentity = "saf:same-uri") { }
+        val b = SafMarkdownFile(io, dir, SafRecoveryFiles.prefixFor("content://same/uri"), documentIdentity = "saf:same-uri") { }
 
         val result = TopicMoveTransaction.move(a, b, keysOf(entries))
 

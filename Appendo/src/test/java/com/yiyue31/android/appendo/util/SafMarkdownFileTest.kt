@@ -2,6 +2,7 @@ package com.yiyue31.android.appendo.util
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -54,14 +55,22 @@ class SafMarkdownFileTest {
     }
 
     private val io = FakeSafIo()
-    private val hash = 424242
     private val dir: File get() = tmp.root
     private val syncs = mutableListOf<File>()
 
-    private fun md() = SafMarkdownFile(io, dir, hash) { syncs += it }
+    // 批次二起恢复件按 URI 摘要命名（TD-090）；旧名仅兼容。单前缀句柄＝只看新名（JVM 常规场景），
+    // dualMd()＝带旧名兼容前缀（模拟从旧版本升级）。
+    private val uriString = "content://fake/uri"
+    private val prefix = SafRecoveryFiles.prefixFor(uriString)
+    private val legacyPrefix = SafRecoveryFiles.legacyPrefixFor(424242)
 
-    private val bakFile get() = SafRecoveryFiles.backup(dir, hash)
-    private val pendingFile get() = SafRecoveryFiles.pending(dir, hash)
+    private fun md() = SafMarkdownFile(io, dir, prefix) { syncs += it }
+    private fun dualMd() = SafMarkdownFile(io, dir, prefix, legacyRecoveryPrefix = legacyPrefix) { syncs += it }
+
+    private val bakFile get() = SafRecoveryFiles.backup(dir, prefix)
+    private val pendingFile get() = SafRecoveryFiles.pending(dir, prefix)
+    private val legacyBakFile get() = SafRecoveryFiles.backup(dir, legacyPrefix)
+    private val legacyPendingFile get() = SafRecoveryFiles.pending(dir, legacyPrefix)
     private val header = MarkdownFormatter.FILE_HEADER
     private val tsA = "2026-07-20 09:00:00.000"
     private val tsB = "2026-07-20 10:00:00.000"
@@ -402,18 +411,167 @@ class SafMarkdownFileTest {
     }
 
     @Test
-    fun recoveryFileNames_areDerivedFromUriHash() {
-        assertEquals("appendo_saf_424242_bak", SafRecoveryFiles.backup(dir, 424242).name)
-        assertEquals("appendo_saf_424242_pending", SafRecoveryFiles.pending(dir, 424242).name)
-        assertEquals("appendo_saf_-7_bak", SafRecoveryFiles.backup(dir, -7).name)
+    fun recoveryFileNames_newPrefixIsSha256Hex_legacyPrefixKeepsIntForm() {
+        val p = SafRecoveryFiles.prefixFor("content://fake/uri")
+        assertTrue(p.startsWith("appendo_saf_") && p.endsWith("_"))
+        val body = p.removePrefix(SafRecoveryFiles.PREFIX).removeSuffix("_")
+        assertEquals("新名：SHA-256 前 8 字节＝16 位定长小写 hex", 16, body.length)
+        assertTrue("hex 只含 0-9a-f", body.matches(Regex("[0-9a-f]{16}")))
+        assertEquals("确定性：同 URI 同名", p, SafRecoveryFiles.prefixFor("content://fake/uri"))
+        assertNotEquals("不同 URI 不同名", p, SafRecoveryFiles.prefixFor("content://fake/uri2"))
+
+        assertEquals("旧名保持整数形态（升级前落盘的文件靠它找到）", "appendo_saf_424242_", SafRecoveryFiles.legacyPrefixFor(424242))
+        assertEquals("负数哈希旧名亦合法", "appendo_saf_-7_", SafRecoveryFiles.legacyPrefixFor(-7))
+        assertFalse(
+            "新旧形态不撞：旧名是带符号整数（≤11 字符、无 a-f），不是 16 位 hex",
+            SafRecoveryFiles.legacyPrefixFor(424242)
+                .removePrefix(SafRecoveryFiles.PREFIX).removeSuffix("_").matches(Regex("[0-9a-f]{16}"))
+        )
     }
 
     @Test
     fun noopDocument_everyOperationReportsFailure() {
-        val handle = SafMarkdownFile(NoopSafIo(), dir, hash) {}
+        val handle = SafMarkdownFile(NoopSafIo(), dir, prefix) {}
         assertTrue(handle.readAllWithStatus().failed)
         assertFalse(handle.initHeader())
         assertFalse(handle.exists())
+    }
+
+    // ==================== TD-090：两阶段双前缀合成（设计 §6.2）＋旧名清理 ====================
+
+    @Test
+    fun dual_cleanClean_noRecovery() {
+        io.text = goodContent
+
+        val r = dualMd().readAllWithStatus()
+
+        assertFalse(r.recovered)
+        assertFalse(r.failed)
+        assertEquals(goodContent, r.content)
+    }
+
+    @Test
+    fun dual_newClean_legacyNeedsReplay_replaysLegacyOnce_cleansLegacyPair() {
+        // 升级时的典型情形：旧版本写到一半被杀，升级后首次访问——新名无恢复件，旧名有待回滚对
+        bakFile.writeText("新名孤立备份（与本套无关，读路径不清扫）")
+        legacyBakFile.writeText(goodContent)
+        legacyPendingFile.writeText(goodContent.toByteArray(Charsets.UTF_8).size.toString())
+        io.text = partialContent
+        io.writes.clear()
+
+        val r = dualMd().readAllWithStatus()
+
+        assertTrue(r.recovered)
+        assertEquals(goodContent, r.content)
+        assertEquals("主文档只回写一次（用旧名 .bak）", listOf(goodContent), io.writes)
+        assertFalse("旧标记已删", legacyPendingFile.exists())
+        assertFalse("旧 .bak 已删", legacyBakFile.exists())
+        assertTrue("新名孤立 .bak 读路径不清扫（留到写成功时清）", bakFile.exists())
+    }
+
+    @Test
+    fun dual_newNeedsReplay_legacyClean_replaysNew_legacyUntouched() {
+        simulateInterruptedWrite() // 新名套：待回滚对
+        legacyBakFile.writeText("旧名孤立备份") // 无旧名标记 → CLEAN
+        io.writes.clear()
+
+        val r = dualMd().readAllWithStatus()
+
+        assertTrue(r.recovered)
+        assertEquals("用新名 .bak 回写", listOf(goodContent), io.writes)
+        assertFalse(pendingFile.exists())
+        assertTrue("旧名孤立 .bak 读路径不动", legacyBakFile.exists())
+    }
+
+    @Test
+    fun dual_bothNeedReplay_replaysNewOnce_consumesLegacyPair() {
+        // 降级再升级后才会出现的双待回滚对：两套同源（同一写前状态），只用新名 .bak 回写一次
+        simulateInterruptedWrite()
+        legacyBakFile.writeText(goodContent)
+        legacyPendingFile.writeText(goodContent.toByteArray(Charsets.UTF_8).size.toString())
+        io.writes.clear()
+
+        val r = dualMd().readAllWithStatus()
+
+        assertEquals("至多一次主文件回写——杜绝先新后旧串联回写覆写成旧版", 1, io.writes.size)
+        assertEquals("用新名 .bak", goodContent, io.writes.single())
+        assertTrue(r.recovered)
+        assertFalse(pendingFile.exists())
+        assertFalse("旧名整套已清理（先 .pending 后 .bak）", legacyPendingFile.exists())
+        assertFalse(legacyBakFile.exists())
+    }
+
+    @Test
+    fun dual_legacyCorrupt_overallFailed_zeroSideEffects() {
+        // 任一套 CORRUPT：整体失败、零副作用——不碰主文件、不删任何标记、不记提示
+        simulateInterruptedWrite() // 新名套完好（待回滚）
+        legacyBakFile.writeText("x") // 旧名套：标记记 5 字节、备份 1 字节——不可信
+        legacyPendingFile.writeText("5")
+        io.writes.clear()
+        clearNotice()
+
+        val r = dualMd().readAllWithStatus()
+
+        assertTrue(r.failed)
+        assertFalse(r.recovered)
+        assertEquals("主文件未被触碰", partialContent, io.text)
+        assertTrue("一次回写都没发生", io.writes.isEmpty())
+        assertTrue("新名套原样保留（含可回写的好备份）", pendingFile.exists())
+        assertTrue(bakFile.exists())
+        assertTrue("旧名套原样保留", legacyPendingFile.exists())
+        assertTrue(legacyBakFile.exists())
+        assertFalse("拒绝恢复不记提示", ReadResult("", recovered = false).takeRecoveryNotice())
+    }
+
+    @Test
+    fun dual_writeSuccess_cleansLegacyIsolatedBak() {
+        legacyBakFile.writeText("旧名孤立备份")
+        io.text = header
+
+        assertTrue(dualMd().append("甲"))
+
+        assertEquals(listOf("甲"), EntryParser.parse(io.text!!).map { it.content })
+        assertFalse("旧名孤立 .bak 在写成功后被清", legacyBakFile.exists())
+        assertFalse(pendingFile.exists())
+    }
+
+    @Test
+    fun dual_writeSuccess_legacyBakUndeletable_writeStillSucceeds() {
+        // 旧名 .bak 删不掉（非目录项形态/权限）：以 runCatching 隔离，不影响本次写返回值
+        legacyBakFile.mkdirs()
+        File(legacyBakFile, "child").writeText("非空目录：delete() 返 false")
+        io.text = header
+
+        assertTrue("清理失败不逆转写成功", dualMd().append("甲"))
+        assertEquals(listOf("甲"), EntryParser.parse(io.text!!).map { it.content })
+        assertTrue("残留留待下次写成功或释放时再试", legacyBakFile.isDirectory)
+    }
+
+    @Test
+    fun dual_release_consumesNewPair_deletesBothBaks() {
+        simulateInterruptedWrite() // 新名：待回滚对
+        legacyBakFile.writeText("旧名孤立备份")
+        io.writes.clear()
+
+        assertTrue(dualMd().releaseRecoveryFiles())
+
+        assertEquals("先消费新名 .pending（回写）", listOf(goodContent), io.writes)
+        assertFalse(bakFile.exists())
+        assertFalse(pendingFile.exists())
+        assertFalse("旧名 .bak 一并删", legacyBakFile.exists())
+    }
+
+    @Test
+    fun dual_release_legacyUnrecoverable_returnsFalse_keepsEverything() {
+        legacyBakFile.writeText(goodContent)
+        legacyPendingFile.writeText(goodContent.toByteArray(Charsets.UTF_8).size.toString())
+        io.text = partialContent
+        io.writable = false // 回写失败
+
+        assertFalse(dualMd().releaseRecoveryFiles())
+
+        assertTrue("旧名套原样保留", legacyPendingFile.exists())
+        assertTrue(legacyBakFile.exists())
     }
 
     // ==================== TD-095：回滚提示不依赖「哪次读完成了回滚」 ====================

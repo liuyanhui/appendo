@@ -23,9 +23,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SafMarkdownFile internal constructor(
     private val io: SafDocumentIo,
     private val recoveryDir: File,
-    private val uriHash: Int,
+    private val recoveryPrefix: String,
     /** 物理文档身份（D6）：主构造传 `"saf:$uri"`；internal 构造缺省 null（JVM 测试可显式传入构造同 URI 句柄）。 */
     override val documentIdentity: String? = null,
+    /**
+     * 旧名恢复件前缀（TD-090 兼容）：主构造传 `SafRecoveryFiles.legacyPrefixFor(uri.hashCode())`；
+     * null＝不参与旧名判定（JVM 测试单前缀场景）。
+     */
+    private val legacyRecoveryPrefix: String? = null,
     /** 目录项落盘钩子：生产实现见 [AndroidFs.syncDirectory]，JVM 测试注入空操作或记录器。 */
     private val syncDirectory: (File) -> Unit
 ) : BaseMarkdownFile() {
@@ -33,8 +38,9 @@ class SafMarkdownFile internal constructor(
     constructor(context: Context, uri: Uri) : this(
         io = AndroidSafDocumentIo(context, uri),
         recoveryDir = context.filesDir,
-        uriHash = uri.hashCode(),
+        recoveryPrefix = SafRecoveryFiles.prefixFor(uri.toString()),
         documentIdentity = "saf:$uri",
+        legacyRecoveryPrefix = SafRecoveryFiles.legacyPrefixFor(uri.hashCode()),
         syncDirectory = AndroidFs::syncDirectory
     )
 
@@ -42,11 +48,16 @@ class SafMarkdownFile internal constructor(
         private const val TAG = "SafMarkdownFile"
     }
 
-    private val bakFile: File get() = SafRecoveryFiles.backup(recoveryDir, uriHash)
-    private val pendingFile: File get() = SafRecoveryFiles.pending(recoveryDir, uriHash)
+    private val bakFile: File get() = SafRecoveryFiles.backup(recoveryDir, recoveryPrefix)
+    private val pendingFile: File get() = SafRecoveryFiles.pending(recoveryDir, recoveryPrefix)
+    private val legacyBakFile: File? get() = legacyRecoveryPrefix?.let { SafRecoveryFiles.backup(recoveryDir, it) }
+    private val legacyPendingFile: File? get() = legacyRecoveryPrefix?.let { SafRecoveryFiles.pending(recoveryDir, it) }
 
     /** 恢复判定的三种结局：无需恢复／已从备份回滚／恢复不了（标记保留，主文件不可信）。 */
     private enum class Recovery { NONE, RECOVERED, FAILED }
+
+    /** 单前缀预检分类（第一阶段，只读——不碰任何文件）。 */
+    private enum class Preflight { CLEAN, STALE_MARKER, CORRUPT, NEEDS_REPLAY }
 
     // ==================== 协议差异钩子（锁已由基类收口；设计 D4） ====================
 
@@ -125,56 +136,95 @@ class SafMarkdownFile internal constructor(
     }
 
     /**
-     * 让主文件回到一致状态（调用方持锁）：
+     * 让主文件回到一致状态（调用方持锁；批次二起两阶段双前缀判定，TD-090，设计 §6）：
      *
      * ```
-     * 无 .pending                              → NONE
-     * 有 .pending、无 .bak                     → 删 .pending → NONE
-     * 标记记了备份字节数，且与 .bak 实际长度不符    → FAILED（两件都保留，不碰主文件）
-     * 旧版标记（无字节数记录）且 .bak 为空        → 删 .pending → NONE
-     * 其余                                     → 用 .bak 回写主文件：成功删标记 → RECOVERED；失败 → FAILED
+     * 第一阶段（只读预检，新名/旧名各套用一次同一张判定表）：
+     * 无 .pending                                → CLEAN
+     * 有 .pending、无 .bak                        → STALE_MARKER（孤立/空旧标记，可删）
+     * 标记记了备份字节数，且与 .bak 实际长度不符      → CORRUPT（备份不可信）
+     * 旧版标记（无字节数记录）且 .bak 为空            → STALE_MARKER（可删）
+     * 其余（.pending 与 .bak 匹配）                 → NEEDS_REPLAY
+     *
+     * 任一套 CORRUPT → 整体 FAILED：零副作用（不碰主文件、不删标记、不记提示，两套原样保留）
+     *
+     * 第二阶段（清理与单次回写）：
+     * 删 STALE_MARKER 的 .pending；至多做一次主文件回写——
+     * 仅旧名需回写 → 用旧名 .bak；其余（含双需回写）→ 只用新名 .bak 一次
+     * 回写失败 → FAILED（标记保留）；成功 → 先删 .pending 后 runCatching 删旧 .bak、
+     * 目录项落盘、记一笔待提示 → RECOVERED
      * ```
      *
      * 字节数核对挡住「标记在、备份没落盘」——此时回写等于把空或半截的备份盖到主文件上。旧版本写 `.bak`
      * 不落盘，留下的空备份同样不可信；而空备份对应的写前状态本就是空文档，主文件至少不比它差，不回滚。
      *
-     * 回滚完成时另记一笔「有回滚没告知」（[unreportedRecovery]，TD-095）：读到 [Recovery.RECOVERED] 的这次读
-     * 不一定是列表刷新（启动期与旧数据迁移并发读，谁先持锁不确定），提示改由刷新经 [takeRecoveryNotice] 取走。
+     * 双需回写时只用新名 `.bak`：两套的写前内容同源（双 `.pending` 并存只发生在「降级到旧版本、再升回」
+     * 之后，README 已声明不建议降级），次序不影响结果；至多一次回写杜绝「先新后旧串联回写」把较新状态
+     * 覆写成旧版。清理顺序固定先 `.pending` 后 `.bak`；旧名 `.bak` 删除失败 runCatching 隔离，不逆转结局。
+     *
+     * 回滚完成时另记一笔「有回滚没告知」（[unreportedRecovery]，TD-095）——两套同时消费也只记一次
+     * （进程级单例）。回滚由哪次读完成不确定（启动期与旧数据迁移并发读，谁先持锁不确定），提示改由刷新
+     * 经 [takeRecoveryNotice] 取走。
      */
     private fun ensureConsistent(): Recovery {
-        if (!pendingFile.exists()) return Recovery.NONE
-        if (!bakFile.exists()) {
-            pendingFile.delete()
-            return Recovery.NONE
-        }
-        val recordedBytes = runCatching { pendingFile.readText().trim().toLongOrNull() }.getOrNull()
-        if (recordedBytes != null && recordedBytes != bakFile.length()) {
-            Log.w(TAG, "Recovery refused: backup is ${bakFile.length()} bytes, marker recorded $recordedBytes")
+        // —— 第一阶段：只读预检（零副作用）——
+        val newStatus = classify(recoveryPrefix)
+        val legacyStatus = legacyRecoveryPrefix?.let { classify(it) }
+        if (newStatus == Preflight.CORRUPT || legacyStatus == Preflight.CORRUPT) {
+            Log.e(TAG, "Recovery refused: backup is untrustworthy (new=$newStatus, legacy=$legacyStatus)")
             return Recovery.FAILED
         }
-        if (recordedBytes == null && bakFile.length() == 0L) {
-            pendingFile.delete()
-            return Recovery.NONE
-        }
-        val restored = runCatching { io.write(bakFile.readText()) }.getOrDefault(false)
+
+        // —— 第二阶段：清理无效标记——
+        if (newStatus == Preflight.STALE_MARKER) pendingFile.delete()
+        if (legacyStatus == Preflight.STALE_MARKER) legacyPendingFile!!.delete()
+
+        val needNewReplay = newStatus == Preflight.NEEDS_REPLAY
+        val needLegacyReplay = legacyStatus == Preflight.NEEDS_REPLAY
+        if (!needNewReplay && !needLegacyReplay) return Recovery.NONE
+
+        // —— 回写合成（至多一次主文件回写；仅旧名需回写时用旧名 .bak）——
+        val replayBak = if (needNewReplay) bakFile else legacyBakFile!!
+        val restored = runCatching { io.write(replayBak.readText()) }.getOrDefault(false)
         if (!restored) {
             // 回写失败（典型：授权失效）。标记必须留着——删掉等于承认半写内容，下一次写入会把它固化进 .bak
             Log.e(TAG, "Recovery write failed; .pending kept")
             return Recovery.FAILED
         }
-        pendingFile.delete()
+        if (needNewReplay) pendingFile.delete()
+        if (needLegacyReplay) {
+            legacyPendingFile!!.delete()
+            runCatching { legacyBakFile!!.delete() }
+                .onFailure { Log.w(TAG, "legacy .bak cleanup after recovery failed (kept until next write)", it) }
+        }
         syncDirectory(recoveryDir)
         unreportedRecovery.set(true)
         return Recovery.RECOVERED
     }
 
+    /** 对 [prefix] 一套恢复件做只读分类（调用方持锁；不碰任何文件）。 */
+    private fun classify(prefix: String): Preflight {
+        val pending = SafRecoveryFiles.pending(recoveryDir, prefix)
+        val bak = SafRecoveryFiles.backup(recoveryDir, prefix)
+        if (!pending.exists()) return Preflight.CLEAN
+        if (!bak.exists()) return Preflight.STALE_MARKER
+        val recordedBytes = runCatching { pending.readText().trim().toLongOrNull() }.getOrNull()
+        if (recordedBytes != null && recordedBytes != bak.length()) return Preflight.CORRUPT
+        if (recordedBytes == null && bak.length() == 0L) return Preflight.STALE_MARKER
+        return Preflight.NEEDS_REPLAY
+    }
+
     /**
      * 释放本文件的恢复件前先消费 `.pending`（TD-058）。切换数据文件或回退默认时由 FileRepository 调用。
-     * @return true＝恢复件已清理；false＝恢复不了，两件原样保留（文件名按 URI 派生，重新选回该文件时自愈）
+     * 两套（新名/旧名）各自先经 [ensureConsistent]：任何一套消费不了就原样保留并返回 false；
+     * 都消费得了才删两套的 `.bak`。
+     * @return true＝有任一 `.bak` 被清掉；false＝恢复不了两套原样保留（文件名按 URI 派生，重新选回该文件时自愈）
      */
     fun releaseRecoveryFiles(): Boolean = synchronized(FileOperationLock) {
         if (ensureConsistent() == Recovery.FAILED) return false
-        val removed = bakFile.delete()
+        val removedNew = bakFile.delete()
+        val removedLegacy = legacyBakFile?.delete() == true
+        val removed = removedNew || removedLegacy
         if (removed) syncDirectory(recoveryDir)
         removed
     }
@@ -200,6 +250,11 @@ class SafMarkdownFile internal constructor(
             if (!io.write(newContent)) return false
             if (!pendingFile.delete() && pendingFile.exists()) return false
             syncDirectory(recoveryDir)
+            // 写成功后清掉旧名孤立 .bak（若在）：此时旧名 .pending 必已被消费——写路径先经
+            // readMainForWrite→ensureConsistent，FAILED 即中止、到不了这里。删除失败只记日志，
+            // 不影响本次写返回值（残留留待下次写成功或释放时再试）。
+            runCatching { legacyBakFile?.delete() }
+                .onFailure { Log.w(TAG, "legacy .bak cleanup after write failed (kept until next write)", it) }
             true
         } catch (e: Exception) {
             Log.e(TAG, "safAtomicWrite failed", e)

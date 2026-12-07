@@ -40,7 +40,10 @@ class FileRepositoryStorageTest {
         const val NEW = "content://docs/new"
     }
 
-    /** 一对新旧 URI 的替身；恢复件按 `uri.hashCode()` 命名，所以每个替身实例须在整个用例里复用。 */
+    /**
+     * 一对新旧 URI 的替身；恢复件按 `uri.toString()`（新名）与 `uri.hashCode()`（旧名）派生，
+     * 两者对同一 mock 实例都稳定，所以每个替身实例须在整个用例里复用。
+     */
     private class FakeUris {
         val old: Uri = mock()
         val new: Uri = mock()
@@ -108,11 +111,21 @@ class FileRepositoryStorageTest {
         whenever(resolver.openOutputStream(ArgumentMatchers.any(), ArgumentMatchers.anyString())).thenReturn(null)
     }
 
-    /** 给 [uri] 留下「未消费」的恢复件：标记＋完整备份。 */
-    private fun seedUnconsumedRecoveryFiles(uri: Uri): Pair<File, File> {
-        val bak = SafRecoveryFiles.backup(tempDir, uri.hashCode())
+    /** 给 [uri] 留下「未消费」的恢复件（**旧名**——升级前落盘的形态，TD-090 兼容）：标记＋完整备份。 */
+    private fun seedUnconsumedLegacyRecoveryFiles(uri: Uri): Pair<File, File> {
+        val prefix = SafRecoveryFiles.legacyPrefixFor(uri.hashCode())
+        val bak = SafRecoveryFiles.backup(tempDir, prefix)
             .apply { writeText("# Appendo\n\n---\n\n## 2026-01-01 00:00:00.000\n\n笔记\n\n---\n") }
-        val pending = SafRecoveryFiles.pending(tempDir, uri.hashCode()).apply { writeText(bak.length().toString()) }
+        val pending = SafRecoveryFiles.pending(tempDir, prefix).apply { writeText(bak.length().toString()) }
+        return bak to pending
+    }
+
+    /** 同上，按**新名**（批次二起的摘要命名）落盘。 */
+    private fun seedUnconsumedNewRecoveryFiles(uri: Uri): Pair<File, File> {
+        val prefix = SafRecoveryFiles.prefixFor(uri.toString())
+        val bak = SafRecoveryFiles.backup(tempDir, prefix)
+            .apply { writeText("# Appendo\n\n---\n\n## 2026-01-01 00:00:00.000\n\n笔记\n\n---\n") }
+        val pending = SafRecoveryFiles.pending(tempDir, prefix).apply { writeText(bak.length().toString()) }
         return bak to pending
     }
 
@@ -199,8 +212,9 @@ class FileRepositoryStorageTest {
 
     @Test
     fun clearFileUri_keepsRecoveryFiles_whenTheyCannotBeConsumed() {
+        // 旧名兼容：升级前落盘的未消费恢复件，升级后回退默认——消费不了就原样保留（TD-058 语义经旧名路径成立）
         useSafDocument(OLD)
-        val (bak, pending) = seedUnconsumedRecoveryFiles(uris.old)
+        val (bak, pending) = seedUnconsumedLegacyRecoveryFiles(uris.old)
         providerRejectsAllWrites()
         val bakBytes = bak.readBytes()
 
@@ -216,22 +230,53 @@ class FileRepositoryStorageTest {
     }
 
     @Test
-    fun clearFileUri_deletesRecoveryFiles_whenNothingIsPending() {
+    fun clearFileUri_keepsRecoveryFiles_whenTheyCannotBeConsumed_newName() {
+        // 新名变体：批次二命名的未消费恢复件同样「消费不了就保留」
         useSafDocument(OLD)
-        val bak = SafRecoveryFiles.backup(tempDir, uris.old.hashCode()).apply { writeText("stale backup") }
+        val (bak, pending) = seedUnconsumedNewRecoveryFiles(uris.old)
+        providerRejectsAllWrites()
 
         uris.withParsing {
             repository.clearFileUri()
         }
 
-        assertFalse("没有待回滚的写入：陈旧备份清掉", bak.exists())
+        assertNull(store["use_saf"])
+        assertTrue(bak.exists())
+        assertTrue(pending.exists())
+    }
+
+    @Test
+    fun clearFileUri_deletesRecoveryFiles_whenNothingIsPending() {
+        // 旧名兼容清理：升级前留下的孤立 .bak（无标记）在释放时一并删
+        useSafDocument(OLD)
+        val bak = SafRecoveryFiles.backup(tempDir, SafRecoveryFiles.legacyPrefixFor(uris.old.hashCode()))
+            .apply { writeText("stale backup") }
+
+        uris.withParsing {
+            repository.clearFileUri()
+        }
+
+        assertFalse("没有待回滚的写入：旧名陈旧备份清掉", bak.exists())
+    }
+
+    @Test
+    fun clearFileUri_deletesRecoveryFiles_whenNothingIsPending_newName() {
+        useSafDocument(OLD)
+        val bak = SafRecoveryFiles.backup(tempDir, SafRecoveryFiles.prefixFor(uris.old.toString()))
+            .apply { writeText("stale backup") }
+
+        uris.withParsing {
+            repository.clearFileUri()
+        }
+
+        assertFalse("新名陈旧备份同样清掉", bak.exists())
     }
 
     @Test
     fun saveFileUri_oldRecoveryFilesCannotBeConsumed_switchStillProceeds() {
-        // 失效态下改选别的文件：旧文件的恢复件消费不了，也不能挡住切换
+        // 失效态下改选别的文件：旧文件（旧名恢复件）消费不了，也不能挡住切换
         useSafDocument(OLD)
-        val (bak, pending) = seedUnconsumedRecoveryFiles(uris.old)
+        val (bak, pending) = seedUnconsumedLegacyRecoveryFiles(uris.old)
         providerRejectsAllWrites()
         whenever(resolver.openFileDescriptor(eq(uris.new), eq("w"))).thenReturn(mock<ParcelFileDescriptor>())
 
@@ -241,6 +286,22 @@ class FileRepositoryStorageTest {
 
         assertEquals("切换照常完成", uris.new.toString(), store["file_uri"])
         assertTrue("旧文件的恢复件留着，重新选回时自愈", bak.exists())
+        assertTrue(pending.exists())
+    }
+
+    @Test
+    fun saveFileUri_newNameRecoveryFilesCannotBeConsumed_switchStillProceeds() {
+        useSafDocument(OLD)
+        val (bak, pending) = seedUnconsumedNewRecoveryFiles(uris.old)
+        providerRejectsAllWrites()
+        whenever(resolver.openFileDescriptor(eq(uris.new), eq("w"))).thenReturn(mock<ParcelFileDescriptor>())
+
+        uris.withParsing {
+            assertTrue(repository.saveFileUri(uris.new))
+        }
+
+        assertEquals("切换照常完成", uris.new.toString(), store["file_uri"])
+        assertTrue(bak.exists())
         assertTrue(pending.exists())
     }
 }

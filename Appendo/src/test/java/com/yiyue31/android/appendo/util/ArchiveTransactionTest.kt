@@ -192,7 +192,7 @@ class ArchiveTransactionTest {
             override fun write(content: String): Boolean = run { text = content; true }
             override fun exists(): Boolean = true
         }
-        val source = SafMarkdownFile(io, tmp.root, 99) {}
+        val source = SafMarkdownFile(io, tmp.root, SafRecoveryFiles.prefixFor("content://archive-test/source")) {}
         assertTrue(source.initHeader())
         assertTrue(source.appendEntry(a.first, a.second))
         val target = newTarget()
