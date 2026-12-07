@@ -8,14 +8,15 @@ import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * SAF 存储实现（v1.1 全面升级；架构评审批次一重写软恢复，TD-057/058）。
+ * SAF 存储实现（v1.1 全面升级；架构评审批次一重写软恢复，TD-057/058）。批次二起继承 [BaseMarkdownFile]
+ * （TD-066 ①）——读—改—写算法在基类只写一遍，本类只剩协议差异钩子与软恢复。
  *
  * - 读写经 EntryParser（毫秒时间戳、ZWSP 隔离、按 key 寻址），与 FileBasedMarkdownFile 同源。
  * - 写入用 `.pending` + `.bak` 软恢复（存应用私有目录）：备份落盘 → 标记落盘 → 写主文件 → 删标记。
  *   写中途被杀或断电会残留 `.pending`，下次读写先从 `.bak` 回滚——最近一次未确认的写入可能丢失，
  *   但文件不会停在半写状态（specs 39/46）。
  * - 算法骨架只依赖 [SafDocumentIo]（I/O 缝）与恢复件目录，不直接接触 Android，可在 JVM 上测试。
- * - 所有读写路径 synchronized(FileOperationLock)。
+ * - 所有读写路径 synchronized(FileOperationLock)（锁已由基类模板方法收口）。
  *
  * SAF 路径的真机行为（provider 差异、授权失效）仍须真机验证。
  */
@@ -25,7 +26,7 @@ class SafMarkdownFile internal constructor(
     private val uriHash: Int,
     /** 目录项落盘钩子：生产实现见 [AndroidFs.syncDirectory]，JVM 测试注入空操作或记录器。 */
     private val syncDirectory: (File) -> Unit
-) : MarkdownFileOperations {
+) : BaseMarkdownFile() {
 
     constructor(context: Context, uri: Uri) : this(
         io = AndroidSafDocumentIo(context, uri),
@@ -47,24 +48,65 @@ class SafMarkdownFile internal constructor(
     /** 恢复判定的三种结局：无需恢复／已从备份回滚／恢复不了（标记保留，主文件不可信）。 */
     private enum class Recovery { NONE, RECOVERED, FAILED }
 
-    // ==================== 读 ====================
-
-    override fun readAll(): String = readAllWithStatus().content
+    // ==================== 协议差异钩子（锁已由基类收口；设计 D4） ====================
 
     /**
      * 读前先让主文件回到一致状态。恢复不了时**不读主文件**，直接按读失败上报：此刻它的内容不可信
      * （TD-057）。recovered＝本次读发生了回滚。
      */
-    override fun readAllWithStatus(): ReadResult = synchronized(FileOperationLock) {
+    override fun readAllWithStatusLocked(): ReadResult {
         val recovery = ensureConsistent()
         if (recovery == Recovery.FAILED) {
-            return@synchronized ReadResult(content = "", recovered = false, failed = true)
+            return ReadResult(content = "", recovered = false, failed = true)
         }
         val (content, readFailed) = readMainForStatus()
-        ReadResult(content, recovered = recovery == Recovery.RECOVERED, failed = readFailed)
+        return ReadResult(content, recovered = recovery == Recovery.RECOVERED, failed = readFailed)
     }
 
-    override fun exists(): Boolean = synchronized(FileOperationLock) { io.exists() }
+    /** SAF 的 exists() 吞 SecurityException——false 可能是授权失效误报。 */
+    override fun existsLocked(): Boolean = io.exists()
+
+    /** 先读；读失败不写、不污染 `.bak`（TD-012）——SAF 必须先有可信的备份。 */
+    override fun writeAllLocked(content: String): Boolean {
+        val (current, readFailed) = readMainForWrite()
+        if (readFailed) return false
+        return safAtomicWrite(content, current)
+    }
+
+    /**
+     * 清空走与其它写入相同的软恢复协议。此前「不走 `.bak`」：`wt` 模式下 provider 先截断后写，
+     * 写到一半被杀或断电会留下空文档且无从回滚；现在最坏结局是「已清空的内容回来」，而归档件已经写成。
+     */
+    override fun clearLocked(): Boolean {
+        val (current, readFailed) = readMainForWrite()
+        if (readFailed) return false
+        return safAtomicWrite(MarkdownFormatter.FILE_HEADER, current)
+    }
+
+    /** 先让主文件一致；空白直接 `io.write` 写文件头（不经四步协议）；读失败中止（TD-012）。 */
+    override fun initHeaderLocked(): Boolean {
+        val (content, readFailed) = readMainForWrite()
+        if (readFailed) return false
+        return if (content.isBlank()) io.write(MarkdownFormatter.FILE_HEADER) else true
+    }
+
+    // ==================== 算法原语（供基类读—改—写算法调用） ====================
+
+    /**
+     * 写路径读（TD-013）：先让主文件回到一致状态，恢复不了直接短路返回 null（写入中止）——
+     * 不再多调一次主文件读（与 [readAllWithStatusLocked]「恢复不了不读主文件」同口径）。
+     */
+    override fun readForWrite(): String? {
+        if (ensureConsistent() == Recovery.FAILED) return null
+        val (content, readFailed) = readMainForStatus()
+        return if (readFailed) null else content
+    }
+
+    /** 全文落盘＝四步软恢复协议（[safAtomicWrite]）；[currentForBackup] 即写前内容（进 `.bak`）。 */
+    override fun writeWhole(newContent: String, currentForBackup: String): Boolean =
+        safAtomicWrite(newContent, currentForBackup)
+
+    // ==================== 读与恢复（私有） ====================
 
     /** 读主文档并区分失败：Pair(内容, 是否读失败)。调用方持锁。 */
     private fun readMainForStatus(): Pair<String, Boolean> {
@@ -81,8 +123,6 @@ class SafMarkdownFile internal constructor(
         val (content, readFailed) = readMainForStatus()
         return content to (readFailed || !consistent)
     }
-
-    // ==================== 恢复 ====================
 
     /**
      * 让主文件回到一致状态（调用方持锁）：
@@ -139,110 +179,7 @@ class SafMarkdownFile internal constructor(
         removed
     }
 
-    // ==================== 写 ====================
-
-    override fun append(content: String): Boolean = appendReturningTimestamp(content) != null
-
-    /** 时间戳生成与写入在同一持锁事务内（设计 §4.5），与默认实现同锁路径同构。 */
-    override fun appendReturningTimestamp(content: String): String? = synchronized(FileOperationLock) {
-        try {
-            val (current, readFailed) = readMainForWrite()
-            if (readFailed) return@synchronized null // 读失败中止：禁止全量重写（TD-012）
-            val timestamp = EntryParser.nextTimestamp(current)
-            if (appendEntryInternal(timestamp, content, current)) timestamp else null
-        } catch (e: Exception) {
-            Log.e(TAG, "append failed", e)
-            null
-        }
-    }
-
-    /** 单条追加，真正保留传入时间戳（不去重）。 */
-    override fun appendEntry(timestamp: String, content: String): Boolean = synchronized(FileOperationLock) {
-        try {
-            val (current, readFailed) = readMainForWrite()
-            if (readFailed) return@synchronized false // 读失败中止（TD-012）
-            appendEntryInternal(timestamp, content, current)
-        } catch (e: Exception) {
-            Log.e(TAG, "appendEntry failed", e)
-            false
-        }
-    }
-
-    private fun appendEntryInternal(timestamp: String, content: String, current: String): Boolean {
-        val entry = EntryParser.format(timestamp, content)
-        val full = if (current.isBlank()) MarkdownFormatter.FILE_HEADER + entry else current + entry
-        return safAtomicWrite(full, current)
-    }
-
-    /**
-     * 批量追加（TD-059）：持锁 → 写前读 → 规划（按 key 去重）→ 一次 safAtomicWrite。null ⟺ 操作未发生。
-     */
-    override fun appendMissingEntries(entries: List<ParsedEntry>): AppendBatchResult? =
-        synchronized(FileOperationLock) {
-            try {
-                val (current, readFailed) = readMainForWrite()
-                if (readFailed) return@synchronized null // 读失败中止不写（TD-012）
-                val (newContent, result) = EntryParser.buildContentWithAppendedMissing(current, entries)
-                if (result.added == 0) return@synchronized result // 全部已存在：免写
-                if (safAtomicWrite(newContent, current)) result else null
-            } catch (e: Exception) {
-                Log.e(TAG, "appendMissingEntries failed", e)
-                null
-            }
-        }
-
-    /**
-     * 批量删除（T-02）：持锁 → 写前读 → buildContentWithoutEntries → 一次 safAtomicWrite。
-     * 读失败中止不写返回 null；写失败返回 null，标记残留走软恢复。null ⟺ 操作未发生。
-     */
-    override fun deleteEntries(keys: Set<EntryKey>): Int? = synchronized(FileOperationLock) {
-        try {
-            val (current, readFailed) = readMainForWrite()
-            if (readFailed) return@synchronized null // 读失败中止不写（TD-012）
-            val (newContent, deleted) = EntryParser.buildContentWithoutEntries(current, keys)
-            if (deleted == 0) return@synchronized 0 // 无命中：内容不变，免一次备份与标记
-            if (safAtomicWrite(newContent, current)) deleted else null
-        } catch (e: Exception) {
-            Log.e(TAG, "deleteEntries failed", e)
-            null
-        }
-    }
-
-    /** 按 key 编辑（specs 110）：未命中＝失败，不降级；读失败中止；其余条目逐字节不动。 */
-    override fun updateEntry(key: EntryKey, newContent: String): Boolean = synchronized(FileOperationLock) {
-        try {
-            val (current, readFailed) = readMainForWrite()
-            if (readFailed) return@synchronized false // 读失败中止（TD-012）
-            val span = EntryParser.findEntrySpan(current, key) ?: return@synchronized false
-            val newLines = EntryParser.buildUpdatedLines(current.lines(), span, newContent)
-            safAtomicWrite(newLines.joinToString("\n"), current)
-        } catch (e: Exception) {
-            Log.e(TAG, "updateEntry failed", e)
-            false
-        }
-    }
-
-    /**
-     * 清空走与其它写入相同的软恢复协议。此前「不走 `.bak`」：`wt` 模式下 provider 先截断后写，
-     * 写到一半被杀或断电会留下空文档且无从回滚；现在最坏结局是「已清空的内容回来」，而归档件已经写成。
-     */
-    override fun clear(): Boolean = synchronized(FileOperationLock) {
-        val (current, readFailed) = readMainForWrite()
-        if (readFailed) return@synchronized false
-        safAtomicWrite(MarkdownFormatter.FILE_HEADER, current)
-    }
-
-    override fun initHeader(): Boolean = synchronized(FileOperationLock) {
-        val (content, readFailed) = readMainForWrite()
-        if (readFailed) return@synchronized false // 读失败不得当空文件覆写（TD-012）
-        if (content.isBlank()) io.write(MarkdownFormatter.FILE_HEADER) else true
-    }
-
-    override fun writeAll(content: String): Boolean = synchronized(FileOperationLock) {
-        val (current, readFailed) = readMainForWrite()
-        if (readFailed) return@synchronized false // 读失败不写、不污染 .bak（TD-012）
-        safAtomicWrite(content, current)
-    }
+    // ==================== 写入协议（私有） ====================
 
     /**
      * 写入协议（调用方持锁；断电安全，设计 §3.5）：
