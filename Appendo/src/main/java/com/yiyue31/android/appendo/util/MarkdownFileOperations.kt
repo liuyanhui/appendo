@@ -124,17 +124,19 @@ interface MarkdownFileOperations {
      * 单调唯一性不在本方法强制（时间戳由调用方决定）；只有 [append]（now 路径）
      * 通过 EntryParser.nextTimestamp 保证文件内严格单调递增。
      *
-     * 默认实现委托给 [append]（忽略时间戳，临时占位，由 FileBased/Saf 覆写为真正保留时间戳）。
+     * 抽象成员（TD-066 ②，2026-12-07）：曾经的默认实现 `= append(content)` 会丢掉调用方
+     * 指定的时间戳——新实现漏覆写＝写错时间戳而不报错，属会静默降级的默认实现，已删。
      * @return true if successful, false otherwise
      */
-    fun appendEntry(timestamp: String, content: String): Boolean = append(content)
+    fun appendEntry(timestamp: String, content: String): Boolean
 
     /**
      * 读取全部内容并附带恢复/失败标志（v1.1；failed 为 TD-012 新增）。SAF 软恢复发生时
      * recovered=true（已从 .bak 回滚）；默认文件模式恒为 false。读失败时 failed=true 且
      * content=""——**上层不得当空文件处理**（TD-012，architecture.md §4.4）。
      *
-     * 默认实现无法感知失败（readAll 吞异常返回空串）；具体实现应覆写以准确上报 failed。
+     * 抽象成员（TD-066 ②，2026-12-07）：曾经的默认实现 `ReadResult(readAll(), false)`
+     * 永远报不出 failed——新实现漏覆写＝读失败被当成空文件，已删。
      */
-    fun readAllWithStatus(): ReadResult = ReadResult(readAll(), recovered = false)
+    fun readAllWithStatus(): ReadResult
 }
