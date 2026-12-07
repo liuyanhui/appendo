@@ -1,6 +1,5 @@
 package com.yiyue31.android.appendo.util
 
-import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,20 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import org.mockito.kotlin.mock
 import java.io.File
 
 /**
  * FileBasedMarkdownFile 数据完整性补充（架构评审批次一）：按 key 的单条编辑与删除（specs 110）、
  * 批量追加（TD-059）、临时件命名与精确清理（TD-074）、`initHeader` 失败不抛（TD-076）。
- * 纯 JVM：mock Context＋真实临时目录（沿 FileBasedMarkdownFileTest 先例）。
+ * 纯 JVM：真实临时目录（沿 FileBasedMarkdownFileTest 先例）。
  */
 class FileBasedMarkdownFileIntegrityTest {
 
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val context: Context = mock()
 
     private val sameTs = "2026-08-31 09:00:00.000"
 
@@ -37,7 +34,7 @@ class FileBasedMarkdownFileIntegrityTest {
     private fun newFile(
         name: String = "notes.md",
         io: FileBasedDocumentIo = RealFileBasedDocumentIo
-    ): FileBasedMarkdownFile = FileBasedMarkdownFile(context, File(tmp.root, name), io)
+    ): FileBasedMarkdownFile = FileBasedMarkdownFile(File(tmp.root, name), io)
 
     /** 第一条（甲）在文件里的全部字节——从文件头到第二条条目块之前。 */
     private fun prefixUpToSecondEntry(content: String): String {
@@ -124,7 +121,7 @@ class FileBasedMarkdownFileIntegrityTest {
         // 读失败注入：路径占为目录（Windows 先例）
         val path = File(tmp.root, "occupied")
         assertTrue(path.mkdirs())
-        val md = FileBasedMarkdownFile(context, path)
+        val md = FileBasedMarkdownFile(path)
         assertFalse(md.updateEntry(EntryKey(sameTs, "甲"), "x"))
         assertTrue(path.listFiles()!!.isEmpty())
     }
@@ -169,7 +166,7 @@ class FileBasedMarkdownFileIntegrityTest {
     fun appendMissingEntries_readFailure_returnsNull_nothingWritten() {
         val path = File(tmp.root, "occupied")
         assertTrue(path.mkdirs())
-        assertNull(FileBasedMarkdownFile(context, path).appendMissingEntries(listOf(ParsedEntry("2026-01-01 10:00:00.000", "a"))))
+        assertNull(FileBasedMarkdownFile(path).appendMissingEntries(listOf(ParsedEntry("2026-01-01 10:00:00.000", "a"))))
         assertTrue(path.listFiles()!!.isEmpty())
     }
 
@@ -244,7 +241,7 @@ class FileBasedMarkdownFileIntegrityTest {
     fun initHeader_cannotCreateFile_returnsFalseInsteadOfThrowing() {
         // 父路径是个普通文件：建不出目录也建不出文件（等价「外部存储不可写或已满」）
         val blocker = tmp.newFile("blocker")
-        val md = FileBasedMarkdownFile(context, File(blocker, "notes.md"))
+        val md = FileBasedMarkdownFile(File(blocker, "notes.md"))
         assertFalse(md.initHeader())
     }
 }

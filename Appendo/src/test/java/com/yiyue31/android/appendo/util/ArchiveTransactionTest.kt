@@ -1,13 +1,11 @@
 package com.yiyue31.android.appendo.util
 
-import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import org.mockito.kotlin.mock
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -22,14 +20,13 @@ class ArchiveTransactionTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val context: Context = mock()
 
     private val a = "2026-07-20 09:00:00.000" to "甲"
     private val b = "2026-07-20 10:00:00" to "乙" // 秒级旧条目
 
     private fun sourceWith(vararg entries: Pair<String, String>): Pair<FileBasedMarkdownFile, File> {
         val file = File(tmp.root, "source.md")
-        val md = FileBasedMarkdownFile(context, file)
+        val md = FileBasedMarkdownFile(file)
         assertTrue(md.initHeader())
         entries.forEach { (ts, content) -> assertTrue(md.appendEntry(ts, content)) }
         return md to file
@@ -59,7 +56,7 @@ class ArchiveTransactionTest {
         val before = file.readText()
         val target = newTarget()
 
-        val result = ArchiveTransaction.run(context, source, target, clearSource = false)
+        val result = ArchiveTransaction.run(source, target, clearSource = false)
 
         assertEquals(ArchiveTxResult.Archived(target, cleared = false), result)
         assertEquals(before, target.readText())
@@ -72,7 +69,7 @@ class ArchiveTransactionTest {
         val before = file.readText()
         val target = newTarget()
 
-        val result = ArchiveTransaction.run(context, source, target, clearSource = true)
+        val result = ArchiveTransaction.run(source, target, clearSource = true)
 
         assertEquals(ArchiveTxResult.Archived(target, cleared = true), result)
         val archived = EntryParser.parse(target.readText())
@@ -88,10 +85,10 @@ class ArchiveTransactionTest {
     fun sourceReadFailed_neverArchivesNorClears() {
         // 读失败注入：路径占为目录（Windows 先例）
         val occupied = File(tmp.root, "occupied").apply { mkdirs() }
-        val source = FileBasedMarkdownFile(context, occupied)
+        val source = FileBasedMarkdownFile(occupied)
         val target = newTarget()
 
-        val result = ArchiveTransaction.run(context, source, target, clearSource = true)
+        val result = ArchiveTransaction.run(source, target, clearSource = true)
 
         assertEquals("读不到 ≠ 没内容：不报「无可归档」", ArchiveTxResult.SourceReadFailed, result)
         assertFalse("不产归档件", target.exists())
@@ -100,7 +97,7 @@ class ArchiveTransactionTest {
     @Test
     fun sourceReadThrows_treatedAsReadFailure() {
         val throwing = FailingSource(sourceWith(a).first, readThrows = true)
-        assertEquals(ArchiveTxResult.SourceReadFailed, ArchiveTransaction.run(context, throwing, newTarget(), clearSource = true))
+        assertEquals(ArchiveTxResult.SourceReadFailed, ArchiveTransaction.run(throwing, newTarget(), clearSource = true))
     }
 
     @Test
@@ -110,7 +107,7 @@ class ArchiveTransactionTest {
         // 归档件目录建不出来：父路径是个普通文件
         val blocker = File(tmp.root, "blocker").apply { writeText("not a directory") }
 
-        val result = ArchiveTransaction.run(context, source, File(blocker, "Appendo_x.md"), clearSource = true)
+        val result = ArchiveTransaction.run(source, File(blocker, "Appendo_x.md"), clearSource = true)
 
         assertEquals(ArchiveTxResult.ArchiveFailed, result)
         assertEquals("归档失败绝不清空（TD-017）", before, file.readText())
@@ -120,7 +117,7 @@ class ArchiveTransactionTest {
     fun targetUnavailable_reportsArchiveFailed_sourceUntouched() {
         val (source, file) = sourceWith(a)
         val before = file.readText()
-        assertEquals(ArchiveTxResult.ArchiveFailed, ArchiveTransaction.run(context, source, null, clearSource = true))
+        assertEquals(ArchiveTxResult.ArchiveFailed, ArchiveTransaction.run(source, null, clearSource = true))
         assertEquals(before, file.readText())
     }
 
@@ -130,7 +127,7 @@ class ArchiveTransactionTest {
         val before = file.readText()
         val target = newTarget()
 
-        val result = ArchiveTransaction.run(context, FailingSource(real, clearFails = true), target, clearSource = true)
+        val result = ArchiveTransaction.run(FailingSource(real, clearFails = true), target, clearSource = true)
 
         assertEquals(ArchiveTxResult.ClearFailed, result)
         assertTrue("归档件已写成——数据有去处", target.exists())
@@ -141,11 +138,11 @@ class ArchiveTransactionTest {
     @Test
     fun nothingToArchive_headerOnlyOrBlank_noArchiveNoClear() {
         val (headerOnly, _) = sourceWith()
-        assertEquals(ArchiveTxResult.NothingToArchive, ArchiveTransaction.run(context, headerOnly, newTarget(), clearSource = true))
+        assertEquals(ArchiveTxResult.NothingToArchive, ArchiveTransaction.run(headerOnly, newTarget(), clearSource = true))
         assertEquals(MarkdownFormatter.FILE_HEADER, headerOnly.readAll())
 
         val blank = File(tmp.root, "blank.md").apply { writeText("") }
-        assertEquals(ArchiveTxResult.NothingToArchive, ArchiveTransaction.run(context, FileBasedMarkdownFile(context, blank), newTarget(), clearSource = true))
+        assertEquals(ArchiveTxResult.NothingToArchive, ArchiveTransaction.run(FileBasedMarkdownFile(blank), newTarget(), clearSource = true))
         assertEquals(listOf("blank.md", "source.md"), tmp.root.listFiles()!!.map { it.name }.sorted())
     }
 
@@ -175,7 +172,7 @@ class ArchiveTransactionTest {
         }
         val target = newTarget()
 
-        val result = ArchiveTransaction.run(context, source, target, clearSource = true)
+        val result = ArchiveTransaction.run(source, target, clearSource = true)
 
         assertEquals(ArchiveTxResult.Archived(target, cleared = true), result)
         assertTrue("并发追加被全局锁挡到事务结束", appendWasBlocked.get())
@@ -200,7 +197,7 @@ class ArchiveTransactionTest {
         assertTrue(source.appendEntry(a.first, a.second))
         val target = newTarget()
 
-        val result = ArchiveTransaction.run(context, source, target, clearSource = true)
+        val result = ArchiveTransaction.run(source, target, clearSource = true)
 
         assertEquals(ArchiveTxResult.Archived(target, cleared = true), result)
         assertEquals(MarkdownFormatter.FILE_HEADER, text)

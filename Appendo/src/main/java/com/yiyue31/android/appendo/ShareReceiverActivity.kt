@@ -95,7 +95,7 @@ class ShareReceiverActivity : ComponentActivity() {
                     fileRepo.clearFileUri()
                     fellBackToDefault = true
                 }
-                FileBasedMarkdownFile(this, config.defaultFile)
+                FileBasedMarkdownFile(config.defaultFile)
             }
             if (!markdownFile.exists()) {
                 markdownFile.initHeader()

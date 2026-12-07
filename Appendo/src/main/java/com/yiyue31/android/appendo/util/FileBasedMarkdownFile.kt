@@ -1,11 +1,9 @@
 package com.yiyue31.android.appendo.util
 
-import android.content.Context
 import android.util.Log
 import java.io.File
 
 class FileBasedMarkdownFile(
-    private val context: Context,
     /** internal：TopicMoveTransaction SameDocument 护栏需按 canonicalPath 比对源/目标同一性（戊批次 T-20） */
     internal val file: File,
     /** I/O 缝（TD-066 ⑤／TD-084，批次二设计 D5）：生产＝真实 FS；JVM 测试注入确定性失败。缺省＝生产行为。 */

@@ -1,6 +1,5 @@
 package com.yiyue31.android.appendo.util
 
-import android.content.Context
 import java.io.File
 
 /**
@@ -38,11 +37,9 @@ object ArchiveTransaction {
     /**
      * @param source 当前文档（默认文件或自定义目录）
      * @param target 归档件路径；为空表示调用方放弃了本次归档（如同秒后缀已满，不得覆盖既有归档件）
-     * @param context 用来建归档件句柄
      * @param clearSource 「归档并清空」为 true；「只归档」为 false
      */
     fun run(
-        context: Context,
         source: MarkdownFileOperations,
         target: File?,
         clearSource: Boolean
@@ -59,7 +56,7 @@ object ArchiveTransaction {
         } else {
             content
         }
-        val archiveFile = FileBasedMarkdownFile(context, target)
+        val archiveFile = FileBasedMarkdownFile(target)
         if (!archiveFile.writeAll(MarkdownFormatter.FILE_HEADER + body)) {
             return ArchiveTxResult.ArchiveFailed
         }

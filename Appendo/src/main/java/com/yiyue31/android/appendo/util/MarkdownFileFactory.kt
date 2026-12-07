@@ -28,7 +28,7 @@ object MarkdownFileFactory {
         return if (useSAF && fileUri != null) {
             SafMarkdownFile(context, fileUri)
         } else {
-            FileBasedMarkdownFile(context, defaultFile)
+            FileBasedMarkdownFile(defaultFile)
         }
     }
 }

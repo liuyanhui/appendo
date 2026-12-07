@@ -1,6 +1,5 @@
 package com.yiyue31.android.appendo.ui
 
-import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -11,7 +10,6 @@ import com.yiyue31.android.appendo.util.EntryParser
 import com.yiyue31.android.appendo.util.FileBasedMarkdownFile
 import com.yiyue31.android.appendo.util.FlakyFileIo
 import com.yiyue31.android.appendo.util.MarkdownFormatter
-import org.mockito.kotlin.mock
 import java.io.File
 
 /**
@@ -26,13 +24,12 @@ class ArchiveRestoreDeduplicationTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val context: Context = mock()
     private val io = FlakyFileIo() // 开关全关＝委托生产实现；写失败用例按需打开（TD-084）
     private lateinit var current: FileBasedMarkdownFile
 
     @Before
     fun setUp() {
-        current = FileBasedMarkdownFile(context, File(tmp.root, "current.md"), io)
+        current = FileBasedMarkdownFile(File(tmp.root, "current.md"), io)
         assertTrue(current.initHeader())
     }
 
@@ -163,7 +160,7 @@ class ArchiveRestoreDeduplicationTest {
         val archive = archiveOf(ts1 to "entry1")
         val occupied = File(tmp.root, "occupied").apply { mkdirs() }
 
-        val result = restoreFromFile(archive, FileBasedMarkdownFile(context, occupied))
+        val result = restoreFromFile(archive, FileBasedMarkdownFile(occupied))
 
         assertEquals(RestoreResult.Failed, result)
     }

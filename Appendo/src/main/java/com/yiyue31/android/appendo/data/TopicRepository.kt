@@ -238,7 +238,7 @@ class TopicRepository(
             )
             is TopicNameValidation.Ok -> {
                 val file = File(topicsDir(), v.trimmedName + FILE_SUFFIX)
-                val md = FileBasedMarkdownFile(context, file)
+                val md = FileBasedMarkdownFile(file)
                 val writeOk = runCatching { md.writeAll(MarkdownFormatter.FILE_HEADER) }.getOrDefault(false)
                 if (!writeOk) return TopicCreateResult.WriteFailed
                 prefs.edit().putLong(createdKey(file.name), System.currentTimeMillis()).commit()

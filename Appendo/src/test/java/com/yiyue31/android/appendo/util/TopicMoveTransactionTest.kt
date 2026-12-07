@@ -1,6 +1,5 @@
 package com.yiyue31.android.appendo.util
 
-import android.content.Context
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -8,15 +7,13 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import org.mockito.kotlin.mock
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * TopicMoveTransaction 组合事务测试（T-03，设计 §10.2 第一行 ①~⑬）：纯 JVM。
  *
- * 构造沿 FileBasedMarkdownFileTest 先例：mock Context（FileBasedMarkdownFile 不使用 context，
- * 仅存引用）＋真实临时目录文件，atomicWrite / deleteEntries / move 全走真实 FS 与真实全局锁。
+ * 构造沿 FileBasedMarkdownFileTest 先例：真实临时目录文件，atomicWrite / deleteEntries / move 全走真实 FS 与真实全局锁。
  *
  * 注入适配：
  * - 读失败注入＝把路径占为目录（`file.mkdirs()`）而非 `setReadable(false)`——Windows 上
@@ -27,7 +24,6 @@ import java.util.concurrent.ConcurrentLinkedQueue
  */
 class TopicMoveTransactionTest {
 
-    private val context: Context = mock()
     private lateinit var sourceFile: File
     private lateinit var targetFile: File
     private lateinit var source: FileBasedMarkdownFile
@@ -37,10 +33,10 @@ class TopicMoveTransactionTest {
     fun setup() {
         sourceFile = File.createTempFile("appendo-move-src-", ".md")
         sourceFile.delete() // 起始不存在
-        source = FileBasedMarkdownFile(context, sourceFile)
+        source = FileBasedMarkdownFile(sourceFile)
         targetFile = File.createTempFile("appendo-move-tgt-", ".md")
         targetFile.delete() // 起始不存在
-        target = FileBasedMarkdownFile(context, targetFile)
+        target = FileBasedMarkdownFile(targetFile)
     }
 
     @After
@@ -312,7 +308,7 @@ class TopicMoveTransactionTest {
         // 的实例（同一底层文件，buildSource 已用生产句柄写好内容）——deleteEntries 内 atomicWrite
         // 拒 rename＋拒退化覆写返 null；目标句柄仍用生产实现。三平台一致。
         val io = FlakyFileIo()
-        val flakySource = FileBasedMarkdownFile(context, sourceFile, io)
+        val flakySource = FileBasedMarkdownFile(sourceFile, io)
         io.failRename = true
         io.failOverwrite = true
         try {
@@ -426,7 +422,7 @@ class TopicMoveTransactionTest {
     @Test
     fun move_sameDocument_sameCanonicalPath_zeroSideEffects() {
         val entries = buildSource("2026-07-20 10:00:00.000" to "a")
-        val samePathTarget = FileBasedMarkdownFile(context, sourceFile)
+        val samePathTarget = FileBasedMarkdownFile(sourceFile)
 
         val result = TopicMoveTransaction.move(source, samePathTarget, keysOf(entries))
 
@@ -454,7 +450,7 @@ class TopicMoveTransactionTest {
         // 读失败注入（Windows 适配先例）：路径占为目录——readAllWithStatus.failed=true
         targetFile.delete()
         assertTrue(targetFile.mkdirs())
-        val safLike = SafLikeTarget(FileBasedMarkdownFile(context, targetFile))
+        val safLike = SafLikeTarget(FileBasedMarkdownFile(targetFile))
 
         val result = TopicMoveTransaction.move(source, safLike, keysOf(entries))
 

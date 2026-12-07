@@ -1,6 +1,5 @@
 package com.yiyue31.android.appendo.integration
 
-import android.content.Context
 import com.yiyue31.android.appendo.ui.entryKey
 import com.yiyue31.android.appendo.ui.parseMarkdownEntries
 import com.yiyue31.android.appendo.util.EntryKey
@@ -14,7 +13,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import org.mockito.kotlin.mock
 import java.io.File
 
 /**
@@ -22,14 +20,13 @@ import java.io.File
  * `EntryListScreen`）→ 右滑屏幕上某一条 → **生产 `deleteEntry`** → 文件级断言。
  *
  * 架构评审批次一（TD-070）重写：此前三个用例自己模拟「找时间戳行」而不调用任何生产删除逻辑，
- * 却被登记为 TC-007 的主通道。纯 JVM：mock Context＋真实临时文件。
+ * 却被登记为 TC-007 的主通道。纯 JVM：真实临时文件。
  */
 class EntryDeletionIntegrationTest {
 
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val context: Context = mock()
     private lateinit var file: File
     private lateinit var md: FileBasedMarkdownFile
 
@@ -40,7 +37,7 @@ class EntryDeletionIntegrationTest {
     @Before
     fun setUp() {
         file = File(tmp.root, "Appendo.md")
-        md = FileBasedMarkdownFile(context, file)
+        md = FileBasedMarkdownFile(file)
         assertTrue(md.initHeader())
         assertTrue(md.appendEntry(first.first, first.second))
         assertTrue(md.appendEntry(middle.first, middle.second))

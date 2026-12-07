@@ -130,7 +130,7 @@ fun TopicWorkspaceScreen(
         entries = null
         loadFailed = false
         val result = withContext(Dispatchers.IO) {
-            runCatching { FileBasedMarkdownFile(context, topicFile).readAllWithStatus() }.getOrNull()
+            runCatching { FileBasedMarkdownFile(topicFile).readAllWithStatus() }.getOrNull()
         }
         if (result == null || result.failed) {
             loadFailed = true
@@ -176,21 +176,21 @@ fun TopicWorkspaceScreen(
     fun performEditSave(): Boolean {
         val entry = editEntry ?: return false
         // 按 key 保存（specs 110）：作用于所点的那一条，同时间戳的另一条不受影响
-        return tryEditSave(context, FileBasedMarkdownFile(context, topicFile), entry.entryKey, entry.content, editDraft) {
+        return tryEditSave(context, FileBasedMarkdownFile(topicFile), entry.entryKey, entry.content, editDraft) {
             reloadKey++
         }
     }
 
     /** 追加保存核心（共享 tryAppend；查重旁注经主题基句）。 */
     fun performAppendSave(): Boolean =
-        tryAppend(context, FileBasedMarkdownFile(context, topicFile), inputDraft, Microcopy.toastAppendedToTopic(topicName), true) {
+        tryAppend(context, FileBasedMarkdownFile(topicFile), inputDraft, Microcopy.toastAppendedToTopic(topicName), true) {
             scrollAfterAdd = true
             reloadKey++
         } != null
 
     /** 追加供日历核心（75 先落盘；不带查重旁注）。返回落盘内容供预填，失败 null。 */
     fun performAppendForCalendar(): String? =
-        tryAppend(context, FileBasedMarkdownFile(context, topicFile), inputDraft, Microcopy.toastAppendedToTopic(topicName), false) {
+        tryAppend(context, FileBasedMarkdownFile(topicFile), inputDraft, Microcopy.toastAppendedToTopic(topicName), false) {
             scrollAfterAdd = true
             reloadKey++
         }
@@ -200,7 +200,7 @@ fun TopicWorkspaceScreen(
         showArchiveDialog = false
         runArchive(
             context = context, scope = coroutineScope,
-            sourceMd = FileBasedMarkdownFile(context, topicFile),
+            sourceMd = FileBasedMarkdownFile(topicFile),
             getTarget = { fileRepository.getArchiveFile(topicName) },
             wordbook = topicArchiveWordbook(topicName),
             path = path,
@@ -211,7 +211,7 @@ fun TopicWorkspaceScreen(
     /** 同 key 全删（102(b)；deleteEntries 按 EntryKey 寻址）。 */
     fun deleteKeys(keys: Set<EntryKey>) {
         try {
-            val md = FileBasedMarkdownFile(context, topicFile)
+            val md = FileBasedMarkdownFile(topicFile)
             if (md.deleteEntries(keys) != null) {
                 showToast(context, Microcopy.TOAST_ENTRY_DELETED)
                 reloadKey++
@@ -250,13 +250,13 @@ fun TopicWorkspaceScreen(
             return
         }
         val verb = moveFlow.verb ?: return
-        val source: MarkdownFileOperations = FileBasedMarkdownFile(context, topicFile)
+        val source: MarkdownFileOperations = FileBasedMarkdownFile(topicFile)
         val target: MarkdownFileOperations = if (verb == MoveVerb.MOVE_OUT) {
             // 目标＝主文件：按持久化配置现取句柄，不在界面里缓存存储模式（specs 108 技术前提、TD-072）
             openCurrentDocument(context, fileRepository)
         } else {
             val targetTopic = moveFlow.transferTarget ?: return
-            FileBasedMarkdownFile(context, targetTopic.file)
+            FileBasedMarkdownFile(targetTopic.file)
         }
         moveFlow.markExecuting(true)
         coroutineScope.launch {
@@ -348,10 +348,10 @@ fun TopicWorkspaceScreen(
                             Icon(Icons.Default.AddCircle, contentDescription = "新增")
                         }
                         TextButton(onClick = {
-                            copyContent(context, FileBasedMarkdownFile(context, topicFile))
+                            copyContent(context, FileBasedMarkdownFile(topicFile))
                         }) { Text("复制全部") }
                         IconButton(onClick = {
-                            shareContent(context, FileBasedMarkdownFile(context, topicFile))
+                            shareContent(context, FileBasedMarkdownFile(topicFile))
                         }) { Icon(Icons.Default.Share, contentDescription = "分享全部") }
                         // 溢出菜单：归档二选一入口（102(g)）
                         IconButton(onClick = { showOverflow = true }) {

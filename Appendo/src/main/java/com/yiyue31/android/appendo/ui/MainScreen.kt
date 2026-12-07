@@ -333,7 +333,7 @@ fun MainScreen(
         }
         val source = getCurrentMarkdownFile()
         val sourceIsSaf = fileRepository.isUsingSAF() // 失败文案按源当时的存储模式
-        val targetMd = FileBasedMarkdownFile(context, target.file)
+        val targetMd = FileBasedMarkdownFile(target.file)
         moveFlow.markExecuting(true)
         coroutineScope.launch {
             var firstMoveGuide = false

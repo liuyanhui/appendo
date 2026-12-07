@@ -1,6 +1,5 @@
 package com.yiyue31.android.appendo.util
 
-import android.content.Context
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,14 +8,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import org.mockito.kotlin.mock
 import java.io.File
 
 /**
  * FileBasedMarkdownFile 集成测试（T-008）：纯 JVM。
  *
  * 本环境 Robolectric 无法下载 android-all jar（SSL 握手失败），故改纯 JVM：
- * - Context 用 Mockito mock 占位（FileBasedMarkdownFile 不使用 context，仅存引用）。
  * - 文件操作用真实 java.io.File + 临时目录，atomicWrite 走真实 FS 经 [FileBasedDocumentIo] 缝；
  *   写失败注入用 [FlakyFileIo]（TD-084）——三平台确定性生效。
  *
@@ -24,7 +21,6 @@ import java.io.File
  */
 class FileBasedMarkdownFileTest {
 
-    private val context: Context = mock()
     private lateinit var file: File
     private val io = FlakyFileIo()
     private lateinit var md: FileBasedMarkdownFile
@@ -33,7 +29,7 @@ class FileBasedMarkdownFileTest {
     fun setup() {
         file = File.createTempFile("appendo-test-", ".md")
         file.delete() // 起始不存在
-        md = FileBasedMarkdownFile(context, file, io)
+        md = FileBasedMarkdownFile(file, io)
     }
 
     @After

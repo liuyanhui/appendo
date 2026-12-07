@@ -123,7 +123,7 @@ internal fun runArchive(
     scope.launch {
         val (target, result) = withContext(Dispatchers.IO) {
             val file = getTarget()
-            file to ArchiveTransaction.run(context, sourceMd, file, clearSource = path == ArchivePath.ARCHIVE_AND_CLEAR)
+            file to ArchiveTransaction.run(sourceMd, file, clearSource = path == ArchivePath.ARCHIVE_AND_CLEAR)
         }
         when (result) {
             ArchiveTxResult.SourceReadFailed -> {

@@ -1,13 +1,11 @@
 package com.yiyue31.android.appendo.util
 
-import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import org.mockito.kotlin.mock
 import java.io.File
 
 /**
@@ -19,12 +17,11 @@ class SecondLevelEquivalenceTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private val context: Context = mock()
 
     private fun md(name: String = "t.md"): FileBasedMarkdownFile {
         val f = File(tmp.root, name)
         f.writeText(MarkdownFormatter.FILE_HEADER)
-        return FileBasedMarkdownFile(context, f)
+        return FileBasedMarkdownFile(f)
     }
 
     private fun sec(ts: String, content: String) = EntryParser.format(ts, content)

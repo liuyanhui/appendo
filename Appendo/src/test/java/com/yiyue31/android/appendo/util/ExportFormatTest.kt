@@ -93,9 +93,9 @@ class ExportFormatTest {
 
     private fun timestampOf(index: Int) = "2026-08-12 14:30:${"%02d".format(index)}"
 
-    /** 经生产写盘路径落成的文件（纯 JVM：mock Context＋真实临时文件）。 */
+    /** 经生产写盘路径落成的文件（纯 JVM：真实临时文件）。 */
     private fun fileWrittenByApp(contents: List<String>): FileBasedMarkdownFile {
-        val md = FileBasedMarkdownFile(mock(), File(tmp.root, "Appendo.md"))
+        val md = FileBasedMarkdownFile(File(tmp.root, "Appendo.md"))
         assertTrue(md.initHeader())
         contents.forEachIndexed { index, content -> assertTrue(md.appendEntry(timestampOf(index) + ".000", content)) }
         return md
