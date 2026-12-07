@@ -17,12 +17,12 @@ UI 层，包含所有 Compose 界面组件。采用 Jetpack Compose + Material 3
 | `TopicListScreen.kt` | 主题独立页（v1.4，`topics` 路由）：主题卡片（彩色首字标）、页内新建（同名提示）、空主题右滑删除、左滑改名（v1.6.0 起；此前的左滑恢复已退役） | 中 |
 | `SwipeCard.kt` | 滑动手势骨架共用组件（v1.4）：offset/120dp 阈值/方向背景指示（右滑红＝删除，左滑绿＝恢复或改名）/禁删钳 0；平面卡（elevation 恒 0，v1.4 换机验证视觉裁定，层级靠页面底色分层）；`ArchiveCard`/`TopicCard` 为薄包装；`performVibration` internal 共享 | 中 |
 | `TopicBadge.kt` | 主题首字标色板派生纯函数（v1.4）：`deriveBadgePalette`/`contentColorFor`/`badgeIndex`/`firstGrapheme`，全 JVM 可测 | 低 |
-| `MultiSelect.kt` | 多选选中集维护纯函数（`retainedSelection`）＋多选态 contextual 顶栏；`LinkEntry.entryKey` 扩展属性 | 低 |
+| `MultiSelect.kt` | 多选选中集维护纯函数（`retainedSelection`）＋多选态 contextual 顶栏（`onMoveIn` 可空缺省——工作区不经移入流程，只经 action 槽注入自己的按钮）；`LinkEntry.entryKey` 扩展属性 | 低 |
 | `TopicMoveDialogs.kt` | 移入主题流程对话框：目标选择/新建命名/同名确认/确认（含失败重试态）/多选长按预览 | 中 |
 | `EntryEditDialog.kt` / `EntryInputDialog.kt` | 无状态共享对话框（草稿提升宿主、onSave 单源、日历时序归宿主；MainScreen/工作区两消费方） | 低 |
 | `EntrySaveOps.kt` | 共享写盘/出口小件：`tryEditSave`（按条目 key 保存）/`tryAppend`/`copyToClipboard`/`validationToast`——两宿主写盘与复制样板单源 | 低 |
 | `ArchiveFlow.kt` | 归档共享编排（`runArchive` 调 `util.ArchiveTransaction` 单次持锁完成读源、写归档、清空；`ArchiveWordbook`/`ArchiveChoiceDialog`/`ArchiveOutcome`/决策映射；主/题两消费方 onCompleted 差异化善后） | 中 |
-| `MoveFlow.kt` | 三动词（移入/移出/转移）状态 holder＋`MoveOutcomeMapping` 全组合（guideSuffix 承载首次指路） | 中 |
+| `MoveFlow.kt` | 三动词（移入/移出/转移）状态 holder＋`MoveOutcomeMapping` 全组合（guideSuffix 承载首次指路）＋共享执行编排 `executeMove`（返 `Job?`、防重入、取消不复位 executing——批次二收口两宿主）＋重载后对账纯函数 `reconcileAfterReload` | 中 |
 | `TopicWorkspaceScreen.kt` | 主题工作区（编辑/删除/批量/新增/复制/分享/归档；与主界面同权；topic_workspace 路由）；v1.6.1 顶栏下方全宽标题行（随列表滚动＋titleCount 防闪计数） | 高 |
 | `ArchiveRestore.kt` | 归档恢复：确认框＋`restoreFromFile`（经 `appendMissingEntries` 一次写入、全有或全无，在 IO 线程）＋toast 映射；归档页消费（主题恢复入口已随 v1.6.0 退役） | 中 |
 | `Microcopy.kt` | 微文案常量源：追加/保存/复制反馈＋移入主题词族＋归档二选一词族＋读失败与数据文件访问失效词族 | 低 |
@@ -82,20 +82,21 @@ data class LinkEntry(
 
 ## 文件刷新机制
 
-2 秒轮询、SP 逻辑 mtime、写点清单等刷新语义是系统级现状，只在 `docs/architecture.md` §6.1/§6.3 维护（含写入刷新全景图）。UI 侧纪律：新增写入路径必须补调 `setFileLastModified`，否则列表不刷新；切换数据文件与回退默认后主动刷新。
+2 秒轮询、SP 逻辑 mtime、写后通知等刷新语义是系统级现状，只在 `docs/architecture.md` §6.1/§6.3 维护（含写入刷新全景图）。UI 侧纪律（批次二起）：主文件句柄一律经 `data.openCurrentDocument` 取得——写盘成功由句柄回调自动触碰刷新键，新增写入路径**不须**手工补调；主题文档句柄不带通知、不得误刷主列表；切换数据文件与回退默认后仍主动清键并刷新。
 
 ## 依赖关系
 
 ```
-MainScreen → data/FileRepository（storageConfig／openCurrentDocument 取当前数据文件句柄）
+MainScreen → data/FileRepository（isUsingSAF／清刷新键／归档文件名）＋data.openCurrentDocument（当前数据文件句柄，自带写后通知）
            → data/TopicRepository（移入主题目标列表/新建/首次指路旗标）
-           → util/MarkdownFileOperations、TopicMoveTransaction、EntryKey（移入主题组合事务）
+           → ui/MoveFlow 共享编排 executeMove（移入组合事务）＋reconcileAfterReload（重载后对账）
+           → util/MarkdownFileOperations、FileBasedMarkdownFile（移入目标＝主题文档句柄）、EntryKey
            → util/ArchiveTransaction（经 ui/ArchiveFlow）
            → util/CalendarEntryMapper、CalendarLauncher（添加到日历）
 
-TopicWorkspaceScreen → data/FileRepository、data.openCurrentDocument（移出目标＝主文件）、data/TopicRepository
-                     → util/FileBasedMarkdownFile（主题文档）、TopicMoveTransaction、EntryKey
-                     → ui/ArchiveFlow、EntryListScreen、EntryEditDialog、EntryInputDialog
+TopicWorkspaceScreen → data.openCurrentDocument（移出目标＝主文件）、data/FileRepository、data/TopicRepository
+                     → util/FileBasedMarkdownFile（主题文档）、EntryKey
+                     → ui/MoveFlow 共享编排（移出/转移事务）与对账、ui/ArchiveFlow、EntryListScreen、EntryEditDialog、EntryInputDialog
 
 ArchiveListScreen → data/FileRepository、data/ArchiveRepository
                   → ui/EntryListScreen（共享组件）、ui/SwipeCard、ui/ArchiveRestore

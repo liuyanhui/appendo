@@ -36,9 +36,8 @@ MainActivity → data/FileRepository (创建实例并传入 Compose)
              → util/EntryParser (归档条目计数)
 
 ShareReceiverActivity → data/FileRepository (存储配置与切换)
-                      → data/openCurrentDocument (自定义目录下的句柄)
+                      → data/openCurrentDocument (两条分支合流：自定义目录有效按配置快照取句柄；失效时清配置后显式传默认 StorageConfig——句柄自带写后通知，批次二起不再直接实例化实现类)
                       → util/ShareIntake (分享内容判定)
-                      → util/FileBasedMarkdownFile (默认文件)
 
 （无 Application 子类——v1.5.0 随提醒子系统退役删除）
 ```

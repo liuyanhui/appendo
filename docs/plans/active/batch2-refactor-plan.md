@@ -112,5 +112,5 @@
 | S7 | `5dd081b` | 411/0/0 | ✅ 完成（2026-12-07） | 9 处手工调用拆除；验收口径 1 机检过；WriteNotifyTest＋3 通知落点例 |
 | S8 | `865aeb5` | 428/0/0 | ✅ 完成（2026-12-07） | 共享编排＋对账纯函数；取消不复位 executing（取消腿测试须手动排空派发队列再 join——派发块不跑完挂起方永不恢复）；MoveExecutionTest 9 例＋ReloadReconcileTest 8 例 |
 | S8 补遗 | `a2cbbfc` | 433/0/0 | ✅ 完成（2026-12-07） | BaseMarkdownFileTest 双后端等价契约 5 例（设计 §9.1/Q6 四类齐了） |
-| S9 | 本次提交 | 433/0/0 | ✅ 完成（2026-12-07） | architecture.md／test-cases v1.4.0／debt-tracker／CHANGELOG／架构地图落地标注随动；**五份包级 CLAUDE.md 的批次二内容改动待用户同意后另提交** |
+| S9 | 本次提交 | 433/0/0 | ✅ 完成（2026-12-07） | architecture.md／test-cases v1.4.0／debt-tracker／CHANGELOG／架构地图落地标注随动；五份包级 CLAUDE.md 已按用户同意的清单更新（2026-12-07 用户裁定「CLAUDE.md 按清单改」） |
 | S10 | — | — | 待执行 | 需用户配合（装 qa 包触发 realme 安装防护）；门禁清单见 §3 |
