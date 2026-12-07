@@ -44,8 +44,9 @@ fun retainedSelection(selectedKeys: Set<EntryKey>, currentEntries: List<LinkEntr
  * - NavigationIcon：关闭 ×（[onExit] 退出并清空选中集）；
  * - 标题：「已选 N 条」（N=[selectedCount] 实时，§9.2）；
  * - actions：[action] 槽（戊批次 T-24 参数化，工作区多选复用顶栏注入「移出」等动作）——
- *   缺省＝「移入」TextButton（N ≥ 1 启用，primary；[onMoveIn] 由 T-06 接移入流程），
- *   既有消费方（MainScreen）零改动。
+ *   [onMoveIn] 非空时缺省＝「移入」TextButton（N ≥ 1 启用，primary；由 T-06 接移入流程），
+ *   为 null（批次二 S8：工作区用不到移入钮）时不渲染缺省钮，只留 action 槽——
+ *   MainScreen 零改动，工作区不再需要传空 lambda 占位。
  *
  * contentDescription「退出多选」直写：沿 MainScreen/ArchiveDetailScreen 既有 contentDescription
  * 直写惯例（「菜单」「返回」同款），字面为 §9.2 定稿。
@@ -55,16 +56,18 @@ fun retainedSelection(selectedKeys: Set<EntryKey>, currentEntries: List<LinkEntr
 internal fun MultiSelectTopBar(
     selectedCount: Int,
     onExit: () -> Unit,
-    onMoveIn: () -> Unit,
+    onMoveIn: (() -> Unit)? = null,
     action: @Composable () -> Unit = {
-        TextButton(
-            onClick = onMoveIn,
-            enabled = selectedCount >= 1, // §7.2：N ≥ 1 启用
-            colors = ButtonDefaults.textButtonColors(
-                contentColor = MaterialTheme.colorScheme.primary
-            )
-        ) {
-            Text(Microcopy.BTN_MOVE_IN)
+        if (onMoveIn != null) {
+            TextButton(
+                onClick = onMoveIn,
+                enabled = selectedCount >= 1, // §7.2：N ≥ 1 启用
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                Text(Microcopy.BTN_MOVE_IN)
+            }
         }
     }
 ) {

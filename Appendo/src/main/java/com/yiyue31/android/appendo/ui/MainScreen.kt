@@ -80,9 +80,7 @@ import com.yiyue31.android.appendo.util.EntryParser
 import com.yiyue31.android.appendo.util.FileBasedMarkdownFile
 import com.yiyue31.android.appendo.util.FileOperationLock
 import com.yiyue31.android.appendo.util.MarkdownFileOperations
-import com.yiyue31.android.appendo.util.MoveResult
 import com.yiyue31.android.appendo.util.RefreshGuard
-import com.yiyue31.android.appendo.util.TopicMoveTransaction
 import com.yiyue31.android.appendo.util.takeRecoveryNotice
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -254,29 +252,29 @@ fun MainScreen(
                 if (newEntries == null) return@launch
                 entries = newEntries
                 entryCount = newEntries.size
-                // §7.3：刷新后保留仍存在的选中项——被删剔除、新插入默认未选（勾选按 key 查 Set，不错位）
-                selectedKeys = retainedSelection(selectedKeys, newEntries)
-                // N-4 陈旧校验（TD-051 §3.4）：恢复目标不存在→关框留草稿（editContent 归属 lastEditedKey 保留）。
-                // 按 key 校验（specs 110）：同时间戳的另一条还在，不算「仍存在」
-                val editingKey = selectedEntry?.entryKey
-                if (editingKey != null && newEntries.none { it.entryKey == editingKey }) {
-                    selectedEntry = null
-                }
-                val deletingKey = entryToDelete
-                if (deletingKey != null && newEntries.none { it.entryKey == deletingKey }) {
+                // 重载后对账（批次二 S8/TD-065 ③）：四步收口到共享纯函数 reconcileAfterReload——
+                // 选中集过滤（§7.3：被删剔除、新插入默认未选）＋编辑/删除目标陈旧校验（TD-051 §3.4：
+                // 恢复目标不存在→关框留草稿；按 key 校验，同时间戳另一条还在不算「仍存在」）＋
+                // executing 重推导的关流程判定（TD-051 §3.3）
+                val reconcile = reconcileAfterReload(
+                    previousSelection = selectedKeys,
+                    current = newEntries,
+                    editingKey = selectedEntry?.entryKey,
+                    deleteKey = entryToDelete,
+                    restoredFromExecuting = moveFlow.restoredFromExecuting
+                )
+                selectedKeys = reconcile.selectedKeys
+                if (reconcile.editingTargetStale) selectedEntry = null
+                if (reconcile.deleteTargetStale) {
                     entryToDelete = null
                     showDeleteDialog = false
                 }
-                // N-4 executing 重推导（TD-051 §3.3）：事务被重建打断后按选中集存空判定真实结局
+                // N-4 executing 重推导：首次重载后无条件消费一次性标记（KEEP_RETRY 分支也消费）
                 if (moveFlow.restoredFromExecuting) {
                     moveFlow.consumeRestoredFromExecuting()
-                    when (MoveRestoreDecision.decide(true, selectedKeys.isEmpty())) {
-                        MoveRestoreDecision.Action.CLOSE_FLOW -> {
-                            moveFlow.close() // 事务实际已完成——静默收尾，不发假失败信号
-                            exitSelectionMode()
-                        }
-                        MoveRestoreDecision.Action.KEEP_RETRY -> Unit // 已暂记 failed＝重试面貌（84(d) 幂等收敛）
-                        MoveRestoreDecision.Action.NONE -> Unit
+                    if (reconcile.closeFlowAndExitSelection) {
+                        moveFlow.close() // 事务实际已完成——静默收尾，不发假失败信号
+                        exitSelectionMode()
                     }
                 }
             } catch (e: CancellationException) {
@@ -314,13 +312,10 @@ fun MainScreen(
 
     // —— 「移入主题」执行（T-06，§8.1 对话框 3 确认/重试共用入口；§6.6/§8.2 处置）——
     /**
-     * 执行移入组合事务（失败重试同走本入口，move 幂等收敛，84(b)）：
-     * - 事务在 [Dispatchers.IO]（200 条＝2 次全文件写，不 ANR，89(p)）；
-     * - 成功分支仅首次指路旗标消费（提醒联动随自建提醒退役整体删除——R 批次，specs 16.C）。
-     * - 成功：关全部对话框＋退出多选＋toast 三态＋setFileLastModified＋
-     *   refreshEntryCount（§6.6 立即主动刷新，不等 2 秒轮询）。
-     * - 失败：toast 按分类、对话框 3 保持变「重试」、保持勾选与目标；仅 SourceDeleteFailed
-     *   例外同时刷新（源可能已部分移除，即刻如实反映，§6.6），其余失败态源未动不刷新。
+     * 执行移入组合事务（失败重试同走本入口，move 幂等收敛，84(b)）。批次二 S8（TD-065 ②）：
+     * 执行编排收口到 ui/MoveFlow.kt 的共享 executeMove——本宿主只备输入与善后（事务与映射在共享
+     * 编排里，见其 KDoc）；成功善后＝关全部对话框＋退多选，落定善后＝按 refreshMain 立即主动刷新
+     * （§6.6，不等 2 秒轮询；mtime 键已由句柄 onWritten 触碰）＋toast 三态。
      */
     fun executeMove() {
         val target = moveFlow.transferTarget ?: return
@@ -330,48 +325,34 @@ fun MainScreen(
             closeMoveFlow()
             return
         }
-        val source = getCurrentMarkdownFile()
-        val sourceIsSaf = fileRepository.isUsingSAF() // 失败文案按源当时的存储模式
-        val targetMd = FileBasedMarkdownFile(target.file)
-        moveFlow.markExecuting(true)
-        coroutineScope.launch {
-            var firstMoveGuide = false
-            val result = withContext(Dispatchers.IO) {
-                val r = TopicMoveTransaction.move(source, targetMd, keys)
-                if (r is MoveResult.Success) {
-                    // 首次指路（§15.4 U1）：仅 moved>0 的 Success 消耗旗标（N=0 不消耗不展示）——
-                    // 旗标判定归宿主（WA-1：经 Mapping.guideSuffix 拼装，防迁移丢失）
-                    if (r.moved > 0) {
-                        firstMoveGuide = topicRepository.consumeFirstMoveGuide()
-                    }
-                }
-                r
-            }
-            moveFlow.markExecuting(false)
-            // 产出映射（WA-1：全动词统一经 MoveOutcomeMapping——移入组合随 Holder 迁入）
-            val outcome = MoveOutcomeMapping.map(
-                result = result,
-                verb = MoveVerb.MOVE_IN,
-                useSAF = sourceIsSaf,
+        coroutineScope.executeMove(
+            flow = moveFlow,
+            request = MoveRequest(
+                source = getCurrentMarkdownFile(),
+                target = FileBasedMarkdownFile(target.file),
+                keys = keys,
+                useSaf = fileRepository.isUsingSAF(), // 失败文案按发起时的存储模式
                 sourceName = "主列表",
                 targetName = target.displayName,
-                guideSuffix = if (firstMoveGuide) Microcopy.firstMoveGuideSuffix else null
-            )
-            when (result) {
-                is MoveResult.Success -> {
-                    closeMoveFlow()
-                    exitSelectionMode()
+                firstMoveGuide = {
+                    // 首次指路（§15.4 U1）：仅 moved>0 的 Success 消耗旗标（N=0 不消耗不展示）——
+                    // 旗标判定归宿主（WA-1：共享编排经 Mapping.guideSuffix 拼装，防迁移丢失）
+                    if (topicRepository.consumeFirstMoveGuide()) Microcopy.firstMoveGuideSuffix else null
                 }
-                is MoveResult.SameDocument -> Unit // 防御（96）：只提示，不动选择上下文
-                else -> if (outcome.keepRetryState) moveFlow.markFailed() // 对话框 3 保持变「重试」（84(b)）
+            ),
+            onSuccess = {
+                closeMoveFlow()
+                exitSelectionMode()
+            },
+            onSettled = { outcome ->
+                if (outcome.refreshMain) {
+                    // §6.6：主文件条目增减→立即主动刷新，不等 2 秒轮询（mtime 键已由句柄 onWritten 触碰；
+                    // SourceDeleteFailed 同理——源可能已部分移除，即刻如实反映）
+                    refreshEntryCount()
+                }
+                outcome.toast?.let { showToast(context, it) }
             }
-            if (outcome.refreshMain) {
-                // §6.6：主文件条目增减→立即主动刷新，不等 2 秒轮询（mtime 键已由句柄 onWritten 触碰，
-                // 移入 SourceDeleteFailed 同理——源可能已部分移除，即刻如实反映）
-                refreshEntryCount()
-            }
-            showToast(context, outcome.toast ?: return@launch)
-        }
+        )
     }
 
     /**

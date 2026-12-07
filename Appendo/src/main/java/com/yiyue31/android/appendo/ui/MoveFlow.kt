@@ -6,7 +6,17 @@ import androidx.compose.runtime.setValue
 import com.yiyue31.android.appendo.data.TopicDocument
 import com.yiyue31.android.appendo.data.TopicNameRules
 import com.yiyue31.android.appendo.data.TopicNameValidation
+import com.yiyue31.android.appendo.util.EntryKey
+import com.yiyue31.android.appendo.util.MarkdownFileOperations
 import com.yiyue31.android.appendo.util.MoveResult
+import com.yiyue31.android.appendo.util.TopicMoveTransaction
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 移出/移入/转移共享流程（戊批次 T-26，设计 §21.2/§22.6 评审 E7）：[MoveFlowHolder] 状态
@@ -228,8 +238,9 @@ internal data class MoveOutcome(
     val toast: String?,
     /** true＝对话框保持变「重试」（失败态；SameDocument 等防御态 false 只提示） */
     val keepRetryState: Boolean,
-    /** true＝条目经主文件增减需刷新信号（移出成功/移入成功/移入 SourceDeleteFailed）→宿主
-     *  setFileLastModified＋refresh（A12：主列表经轮询/显式刷新自刷；工作区侧恒 reloadKey） */
+    /** true＝**主文档内容已变更**（移入/移出成功、SourceDeleteFailed——目标或源涉及主文件；
+     *  批次二 Δ2 起两方向一致）→宿主据此决定是否立即显式刷新（A12：主列表经轮询/显式刷新自刷；
+     *  工作区不消费该字段） */
     val refreshMain: Boolean,
     /** 仅 MOVE_IN 成功非 null：首次移入指路后缀（§15.4 U1——旗标判定归宿主，映射只拼装） */
     val guideSuffix: String? = null
@@ -320,4 +331,109 @@ internal object MoveOutcomeMapping {
 
     private fun fail(toast: String, refreshMain: Boolean = false) =
         MoveOutcome(toast = toast, keepRetryState = true, refreshMain = refreshMain)
+}
+
+// ==================== 批次二 S8（TD-065 ②③）：两宿主共享的执行编排与重载后对账 ====================
+
+/** 一次移入／移出／转移的全部输入。句柄与语境由宿主准备好。 */
+internal data class MoveRequest(
+    val source: MarkdownFileOperations,
+    val target: MarkdownFileOperations,
+    val keys: Set<EntryKey>,
+    /** 失败文案用的存储模式——事务发起时取（Δ3：此前工作区在事务后取，两宿主现一致）。 */
+    val useSaf: Boolean,
+    val sourceName: String,
+    val targetName: String,
+    /** 仅移入且 moved > 0 时在 IO 线程调用，返回指路后缀；异常隔离（视同无后缀，Δ6）。 */
+    val firstMoveGuide: () -> String? = { null }
+)
+
+/**
+ * 三动词共享的执行编排（MainScreen／TopicWorkspaceScreen 两份 executeMove 镜像的收口）：
+ * 1. `launch` **前**同步防重入（executing 已置位→不发起）与动词校验，并同步置 executing=true
+ *    ——重建快照立刻可捕获；
+ * 2. IO 线程跑事务；移入且 moved > 0 时经 [MoveRequest.firstMoveGuide] 取指路后缀（runCatching 隔离）；
+ * 3. 事务正常返回后复位 executing——**严禁在取消路径复位**（TD-051：配置变更重建依赖快照
+ *    executing=true 触发 restoredFromExecuting 重推导；CancellationException 直接上抛）；
+ * 4. [MoveOutcomeMapping.map]（动词在发起时捕获——关流程后 verb=null，事后读会拿不到）；
+ *    成功→[onSuccess] 恰好一次；SameDocument 不动上下文；其余 markFailed（无 keepRetryState 分叉）；
+ * 5. [onSettled] 成败落定后各调用一次（toast、按 refreshMain 主动刷新都在这里）。
+ *
+ * @return 发起的 Job；防重入或动词为 null 时返回 null（不发起协程）。
+ */
+internal fun CoroutineScope.executeMove(
+    flow: MoveFlowHolder,
+    request: MoveRequest,
+    io: CoroutineDispatcher = Dispatchers.IO,
+    onSuccess: () -> Unit,
+    onSettled: (MoveOutcome) -> Unit
+): Job? {
+    if (flow.executing) return null // 双击防重入
+    val verb = flow.verb ?: return null
+    flow.markExecuting(true)
+    return launch {
+        var guideSuffix: String? = null
+        val result = try {
+            withContext(io) {
+                val r = TopicMoveTransaction.move(request.source, request.target, request.keys)
+                if (verb == MoveVerb.MOVE_IN && r is MoveResult.Success && r.moved > 0) {
+                    guideSuffix = runCatching { request.firstMoveGuide() }.getOrNull()
+                }
+                r
+            }
+        } catch (e: CancellationException) {
+            throw e // 取消不复位 executing——TD-051 重推导依赖快照
+        } catch (e: Exception) {
+            flow.markExecuting(false)
+            throw e
+        }
+        flow.markExecuting(false)
+        val outcome = MoveOutcomeMapping.map(
+            result = result,
+            verb = verb,
+            useSAF = request.useSaf,
+            sourceName = request.sourceName,
+            targetName = request.targetName,
+            guideSuffix = guideSuffix
+        )
+        when (result) {
+            is MoveResult.Success -> onSuccess()
+            is MoveResult.SameDocument -> Unit // 防御（96）：只提示，不动流程与选择上下文
+            else -> flow.markFailed() // 对话框保持变「重试」（84(b) 幂等收敛）
+        }
+        onSettled(outcome)
+    }
+}
+
+/** 重载后对账结果（TD-065 ③）：宿主按这四样写回状态。 */
+internal data class ReloadReconciliation(
+    val selectedKeys: Set<EntryKey>,
+    /** 编辑目标已不在列表→宿主关编辑框（草稿归属标记一并清）。 */
+    val editingTargetStale: Boolean,
+    /** 删除目标已不在列表→宿主清删除目标（主界面另关确认框；工作区无此状态）。 */
+    val deleteTargetStale: Boolean,
+    /** 执行中恢复且选中集已空→事务实际已完成，关流程退多选。 */
+    val closeFlowAndExitSelection: Boolean
+)
+
+/**
+ * 重载后对账纯函数（两宿主各写一遍的四步收口；内部仍调 [retainedSelection] 与
+ * [MoveRestoreDecision.decide]，既有纯函数不动）：选中集过滤、编辑目标陈旧校验、
+ * 删除目标陈旧校验、执行中恢复后的关流程判定。
+ * [restoredFromExecuting] 为 false 时第 4 步跳过（closeFlowAndExitSelection 恒 false）。
+ */
+internal fun reconcileAfterReload(
+    previousSelection: Set<EntryKey>,
+    current: List<LinkEntry>,
+    editingKey: EntryKey?,
+    deleteKey: EntryKey?,
+    restoredFromExecuting: Boolean
+): ReloadReconciliation {
+    val retained = retainedSelection(previousSelection, current)
+    val editingStale = editingKey != null && current.none { it.entryKey == editingKey }
+    val deleteStale = deleteKey != null && current.none { it.entryKey == deleteKey }
+    val closeFlow = restoredFromExecuting &&
+        MoveRestoreDecision.decide(restoredExecuting = true, retainedKeysEmpty = retained.isEmpty()) ==
+        MoveRestoreDecision.Action.CLOSE_FLOW
+    return ReloadReconciliation(retained, editingStale, deleteStale, closeFlow)
 }

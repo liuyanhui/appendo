@@ -54,8 +54,6 @@ import com.yiyue31.android.appendo.util.CalendarLauncher
 import com.yiyue31.android.appendo.util.EntryParser
 import com.yiyue31.android.appendo.util.FileBasedMarkdownFile
 import com.yiyue31.android.appendo.util.MarkdownFileOperations
-import com.yiyue31.android.appendo.util.MoveResult
-import com.yiyue31.android.appendo.util.TopicMoveTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -146,27 +144,25 @@ fun TopicWorkspaceScreen(
                 scrollAfterAdd = false
                 if (loaded.isNotEmpty()) listState.scrollToItem(1)
             }
-            // 重载后保留仍存在的选中项（§22.4：retainedSelection 复用——被删剔除、新插入未选）
-            selectedKeys = retainedSelection(selectedKeys, loaded)
-            // N-4 陈旧校验（TD-051 §3.4）：恢复目标不存在→关框留草稿（editDraft 归属 lastEditedKey 保留）。
-            // 按 key 校验（specs 110）：同时间戳的另一条还在，不算「仍存在」
-            val editingKey = editEntry?.entryKey
-            if (editingKey != null && loaded.none { it.entryKey == editingKey }) {
-                editEntry = null
-            }
-            if (deleteTarget != null && loaded.none { it.entryKey == deleteTarget }) {
-                deleteTarget = null
-            }
-            // N-4 executing 重推导（TD-051 §3.3）：选中集已过滤后判定真实结局
+            // 重载后对账（批次二 S8/TD-065 ③）：四步收口到共享纯函数 reconcileAfterReload——
+            // 选中集过滤（§22.4）＋编辑/删除目标陈旧校验（TD-051 §3.4，按 key）＋executing 重推导判定（§3.3）
+            val reconcile = reconcileAfterReload(
+                previousSelection = selectedKeys,
+                current = loaded,
+                editingKey = editEntry?.entryKey,
+                deleteKey = deleteTarget,
+                restoredFromExecuting = moveFlow.restoredFromExecuting
+            )
+            selectedKeys = reconcile.selectedKeys
+            if (reconcile.editingTargetStale) editEntry = null
+            if (reconcile.deleteTargetStale) deleteTarget = null
+            // N-4 executing 重推导：首次重载后无条件消费一次性标记（KEEP_RETRY 分支也消费）
             if (moveFlow.restoredFromExecuting) {
                 moveFlow.consumeRestoredFromExecuting()
-                when (MoveRestoreDecision.decide(true, selectedKeys.isEmpty())) {
-                    MoveRestoreDecision.Action.CLOSE_FLOW -> {
-                        moveFlow.close() // 事务实际已完成——静默收尾
-                        selectionMode = false // ＝exitSelectionMode()（局部函数后置声明，此处内联）
-                        selectedKeys = emptySet()
-                    }
-                    else -> Unit // KEEP_RETRY＝暂记 failed 重试面貌；NONE 不可达（标记已守卫）
+                if (reconcile.closeFlowAndExitSelection) {
+                    moveFlow.close() // 事务实际已完成——静默收尾
+                    selectionMode = false // ＝exitSelectionMode()（局部函数后置声明，此处内联）
+                    selectedKeys = emptySet()
                 }
             }
         }
@@ -258,28 +254,26 @@ fun TopicWorkspaceScreen(
             val targetTopic = moveFlow.transferTarget ?: return
             FileBasedMarkdownFile(targetTopic.file)
         }
-        moveFlow.markExecuting(true)
-        coroutineScope.launch {
-            val result = withContext(Dispatchers.IO) { TopicMoveTransaction.move(source, target, keys) }
-            moveFlow.markExecuting(false)
-            val targetName =
-                if (verb == MoveVerb.MOVE_OUT) "主列表" else moveFlow.transferTarget?.displayName.orEmpty()
-            // 失败文案按执行时（确认那一刻）的存储模式
-            val outcome = MoveOutcomeMapping.map(result, verb, fileRepository.isUsingSAF(), topicName, targetName)
-            when (result) {
-                is MoveResult.Success -> {
-                    // 移出方向：主列表刷新信号（A12——不直接调用 MainScreen 方法）；
-                    // 缓存失效随自建提醒退役删除（R 批次，specs 16.C）
-                    // 主文件写成功由移出目标句柄的 onWritten 自动触碰刷新键（S7）——目标经唯一取用点取得
-                    moveFlow.close()
-                    exitSelectionMode()
-                    reloadKey++
-                }
-                is MoveResult.SameDocument -> Unit // 防御路径（96）：只提示，不动选择上下文
-                else -> moveFlow.markFailed() // 对话框保持变「重试」（84(b) 幂等收敛）
-            }
-            outcome.toast?.let { showToast(context, it) }
-        }
+        // 批次二 S8（TD-065 ②）：执行编排收口到共享 executeMove。Δ3——失败文案的存储模式与
+        // targetName 都改在事务发起前取（此前事务后取，与代码注释本意相悖；两宿主现一致）
+        val targetName = if (verb == MoveVerb.MOVE_OUT) "主列表" else moveFlow.transferTarget?.displayName.orEmpty()
+        coroutineScope.executeMove(
+            flow = moveFlow,
+            request = MoveRequest(
+                source = source,
+                target = target,
+                keys = keys,
+                useSaf = fileRepository.isUsingSAF(),
+                sourceName = topicName,
+                targetName = targetName
+            ),
+            onSuccess = {
+                moveFlow.close()
+                exitSelectionMode()
+                reloadKey++
+            },
+            onSettled = { outcome -> outcome.toast?.let { showToast(context, it) } }
+        )
     }
 
     Scaffold(
@@ -290,7 +284,7 @@ fun TopicWorkspaceScreen(
                     // F2（真机实证 2026-11-20）：主题上下文由标题行承载（多选态仍为列表首项可见）——
                     // contextual bar 槽位被 96 钉死的三长钮挤至 ~60px，contextName 不可行（评审 #5 预估过乐观）
                     onExit = { exitSelectionMode() },
-                    onMoveIn = {}, // 缺省单钮不被消费——action 槽两钮注入（§21.2）
+                    // 批次二 S8：onMoveIn 可空缺省——不再传空 lambda 占位（action 槽两钮注入，§21.2）
                     action = {
                         // F2：三长标钮紧凑 padding（12→8dp）——标题槽 ~60px→~140px（单行「已选 N 条」可容）
                         val compact = PaddingValues(horizontal = 8.dp)
