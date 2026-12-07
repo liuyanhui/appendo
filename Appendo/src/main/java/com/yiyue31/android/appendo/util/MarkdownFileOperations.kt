@@ -50,15 +50,23 @@ interface MarkdownFileOperations {
     fun exists(): Boolean
 
     /**
-     * [exists] 返回 false 的可信度（戊批次 T-20，设计 §21.1——事务步骤 3 目标读分派依据）：
-     * - **true**＝exists()==false 可信表示「文件不存在」（FileBased——不存在→懒创建起步合法）；
-     * - **false**＝exists()==false 可能是授权失效误报（SAF exists 吞 SecurityException 返 false）——
-     *   作**事务目标**时须跳过 exists、直接 [readAllWithStatus]（读失败/授权失效→TargetReadFailed
-     *   干净失败，防授权失效被误当「不存在」起步覆写）。
+     * 物理文档身份标识（批次二 D6 中性契约，TD-066 ③）：同一份物理文档的两个句柄本值必须相等；
+     * 不同文档尽量不等；**无法判定返回 null**（调用方按不同文档处理）。
      *
-     * 接口级判别（非 `is` 类型检查）使 JVM 测试假实现可控覆盖两分支（设计 §25.1）。
+     * 取值带后端命名空间前缀（`"file:<规范路径>"`／`"saf:<URI>"`）——隔离不同后端的字符串空间，
+     * 也使 JVM 测试假实现可控构造「同一文档」「不同文档」「不可判定」三态（替代 `is` 类型检查与
+     * 已删除的 existsCheckDefinitive 能力泄漏）。缺省 null 是保守取值：新后端什么都不写也得到
+     * 「不触发同文档护栏」的正确行为。
      */
-    val existsCheckDefinitive: Boolean
+    val documentIdentity: String? get() = null
+
+    /**
+     * 若文档**确定不存在**返回 null；否则等同 [readAllWithStatus]。
+     * 无法判定不存在或读取失败时返回 `ReadResult("", recovered = false, failed = true)`，不抛异常
+     * ——不会把「读不到」说成「不存在」。作移入事务的目标读使用（懒创建后端在不存在时起步合法；
+     * 其余后端直接读——SAF 的 exists() 吞 SecurityException，授权失效须经 failed 干净失败）。
+     */
+    fun readExistingOrNull(): ReadResult? = readAllWithStatus()
 
     /**
      * Initialize the file with header if it's empty or doesn't exist.

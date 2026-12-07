@@ -32,6 +32,12 @@ abstract class BaseMarkdownFile : MarkdownFileOperations {
     /** 文档存在性（原语不同：文件系统 vs provider）。 */
     protected abstract fun existsLocked(): Boolean
 
+    /**
+     * 事务目标读钩子（D6）：文档确定不存在返回 null，否则等同读。
+     * 缺省＝直接读并把读失败如实报出——不会把「读不到」说成「不存在」，新后端不覆写也正确。
+     */
+    protected open fun readExistingOrNullLocked(): ReadResult? = readAllWithStatusLocked()
+
     /** 写路径用的读：读失败返回 null（写入中止，TD-012）。 */
     protected abstract fun readForWrite(): String?
 
@@ -63,6 +69,9 @@ abstract class BaseMarkdownFile : MarkdownFileOperations {
 
     final override fun initHeader(): Boolean =
         synchronized(FileOperationLock) { initHeaderLocked() }
+
+    final override fun readExistingOrNull(): ReadResult? =
+        synchronized(FileOperationLock) { readExistingOrNullLocked() }
 
     // ==================== 读—改—写算法（两实现逐行同构，只写一遍） ====================
 

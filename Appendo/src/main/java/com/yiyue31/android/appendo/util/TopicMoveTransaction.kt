@@ -30,8 +30,9 @@ sealed interface MoveResult {
     data class Success(val moved: Int, val skippedExisting: Int, val missingFromSource: Int) : MoveResult
 
     /**
-     * 源与目标为同一文档（戊批次 T-20，需求 96 SameDocument 护栏）：引用相等，或双 FileBased
-     * 且 canonicalPath 相同。零副作用、无任何读写。正常 UI 不可达（目标列表排除当前主题），
+     * 源与目标为同一文档（戊批次 T-20，需求 96 SameDocument 护栏；批次二起走 [MarkdownFileOperations.documentIdentity]
+     * 中性契约）：引用相等，或双方身份标识非空且相等（两个 SAF 句柄同 URI 亦可判出，D6）。
+     * 零副作用、无任何读写。正常 UI 不可达（目标列表排除当前主题），
      * 纯防御——A→A 场景下若放行会「全 skipped＋步骤 6 无条件删源」＝条目删光却报成功。
      *
      * **已知局限（code-review 修正注记，TD 登记）**：FileBased＋SAF 混合形态无法在此层判定
@@ -79,14 +80,14 @@ object TopicMoveTransaction {
      *
      * 六步编排（设计 §6.1＋§21.1 通用化），各步以 runCatching 包裹，IOException / RuntimeException
      * 等一切异常映射到所在段失败类：
-     * 0. **SameDocument 护栏**（96）：`source === target` 或双 FileBased 且 canonicalPath 相同
+     * 0. **SameDocument 护栏**（96）：`source === target`，或双方 [MarkdownFileOperations.documentIdentity]
+     *    非空且相等（批次二 D6 中性契约，替代此前的 `is FileBasedMarkdownFile`＋canonicalPath 具体类判断）
      *    → [MoveResult.SameDocument] 零副作用（正常 UI 不可达——目标列表排除当前主题，纯防御）；
      * 1. 源读 source.readAllWithStatus（→ [MoveResult.SourceReadFailed]，源目标均未动）；
      * 2. EntryParser.parse 取权威条目集（UI 只传 keys，内容以锁内源读取为准；→ SourceReadFailed）；
-     * 3. 目标读——**按 [MarkdownFileOperations.existsCheckDefinitive] 分派**（设计 §21.1/T-20）：
-     *    definitive=true（FileBased）走 exists() 判定，不存在视作空文档、以 [MarkdownFormatter.FILE_HEADER]
-     *    起步（懒创建兜底）；definitive=false（SAF）**不查 exists、直接 readAllWithStatus**——
-     *    SAF 的 exists() 吞 SecurityException 返 false（授权失效≠不存在），照 exists 走会在授权
+     * 3. 目标读——`target.readExistingOrNull()`（批次二 D6 中性契约，替代 existsCheckDefinitive 分派）：
+     *    确定不存在返回 null＝空文档、以 [MarkdownFormatter.FILE_HEADER] 起步（懒创建兜底）；
+     *    否则等同读——SAF 的 exists() 吞 SecurityException（授权失效≠不存在），直接读才不会在授权
      *    失效时误当「不存在」起步覆写；读失败/授权失效→ [MoveResult.TargetReadFailed]（源未动）；
      * 4. 去重计算：toAdd = 所选 − 目标已有；skipped = 所选 ∩ 目标已有（87；→ TargetReadFailed）；
      * 5. 目标写 target.writeAll(目标全文 + toAdd 升序拼接)（→ [MoveResult.TargetWriteFailed]）。
@@ -126,12 +127,12 @@ object TopicMoveTransaction {
     ): MoveResult = synchronized(FileOperationLock) {
 
         // —— 步骤 0：SameDocument 护栏（96；零副作用——正常 UI 不可达，纯防御）——
+        // 中性契约（D6）：引用相等，或双方 documentIdentity 非空且相等（带后端命名空间前缀）；
+        // 任一方 null＝不可判定＝按不同文档处理。FileBased＋SAF 混合形态的既有局限不变（SAF uri 不透明）。
         if (source === target) return SameDocument
-        if (source is FileBasedMarkdownFile && target is FileBasedMarkdownFile &&
-            runCatching { source.file.canonicalPath == target.file.canonicalPath }.getOrDefault(false)
-        ) {
-            return SameDocument
-        }
+        val sourceIdentity = source.documentIdentity
+        val targetIdentity = target.documentIdentity
+        if (sourceIdentity != null && sourceIdentity == targetIdentity) return SameDocument
 
         // —— 步骤 1：源读段（异常/读失败 → SourceReadFailed，源目标均未动）——
         val sourceRead = runCatching { source.readAllWithStatus() }
@@ -143,17 +144,10 @@ object TopicMoveTransaction {
             .getOrElse { return SourceReadFailed }
         val selected = sourceEntries.filter { EntryKey.of(it) in keys }
 
-        // —— 步骤 3：目标读段——按 existsCheckDefinitive 分派（T-20，设计 §21.1）：
-        // FileBased（definitive）维持 exists() 分支（不存在→懒创建起步，防 FileNotFound 误判失败）；
-        // SAF（非 definitive）不查 exists、直接读——授权失效≠不存在（exists 吞 SecurityException），
-        // 读失败→TargetReadFailed 干净失败（防误当「不存在」起步覆写）。SAF 目标＝主文件必已存在。
-        val targetRead = runCatching {
-            if (target.existsCheckDefinitive) {
-                if (target.exists()) target.readAllWithStatus() else null
-            } else {
-                target.readAllWithStatus()
-            }
-        }
+        // —— 步骤 3：目标读段（中性契约 D6）：确定不存在返回 null（懒创建起步合法）；否则等同读——
+        // SAF 的 exists() 吞 SecurityException（授权失效≠不存在），直接读才不会把授权失效
+        // 误当「不存在」起步覆写；读失败→TargetReadFailed 干净失败。SAF 目标＝主文件必已存在。
+        val targetRead = runCatching { target.readExistingOrNull() }
         if (targetRead.isFailure) return TargetReadFailed
         val readResult = targetRead.getOrNull()
         if (readResult?.failed == true) return TargetReadFailed

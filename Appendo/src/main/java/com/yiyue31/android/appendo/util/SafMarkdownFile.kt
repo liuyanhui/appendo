@@ -24,6 +24,8 @@ class SafMarkdownFile internal constructor(
     private val io: SafDocumentIo,
     private val recoveryDir: File,
     private val uriHash: Int,
+    /** 物理文档身份（D6）：主构造传 `"saf:$uri"`；internal 构造缺省 null（JVM 测试可显式传入构造同 URI 句柄）。 */
+    override val documentIdentity: String? = null,
     /** 目录项落盘钩子：生产实现见 [AndroidFs.syncDirectory]，JVM 测试注入空操作或记录器。 */
     private val syncDirectory: (File) -> Unit
 ) : BaseMarkdownFile() {
@@ -32,11 +34,9 @@ class SafMarkdownFile internal constructor(
         io = AndroidSafDocumentIo(context, uri),
         recoveryDir = context.filesDir,
         uriHash = uri.hashCode(),
+        documentIdentity = "saf:$uri",
         syncDirectory = AndroidFs::syncDirectory
     )
-
-    /** SAF 的 exists() 吞 SecurityException 返 false（授权失效≠不存在）——事务目标须直接读而非查 exists。 */
-    override val existsCheckDefinitive: Boolean = false
 
     private companion object {
         private const val TAG = "SafMarkdownFile"

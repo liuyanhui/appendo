@@ -2,20 +2,26 @@ package com.yiyue31.android.appendo.util
 
 import android.util.Log
 import java.io.File
+import java.io.IOException
 
 /**
  * 默认文件存储（真原子写＋I/O 缝）。批次二起继承 [BaseMarkdownFile]（TD-066 ①）——
  * 读—改—写算法在基类只写一遍，本类只剩协议差异钩子与原子写。
  */
 class FileBasedMarkdownFile(
-    /** internal：TopicMoveTransaction SameDocument 护栏需按 canonicalPath 比对源/目标同一性（戊批次 T-20） */
+    /** internal：文件路径；身份标识经 [documentIdentity]（规范路径）比对源/目标同一性（D6） */
     internal val file: File,
     /** I/O 缝（TD-066 ⑤／TD-084，批次二设计 D5）：生产＝真实 FS；JVM 测试注入确定性失败。缺省＝生产行为。 */
     private val io: FileBasedDocumentIo = RealFileBasedDocumentIo
 ) : BaseMarkdownFile() {
 
-    /** FileBased 的 exists() 直查文件系统，false 可信表示「不存在」（懒创建起步合法）。 */
-    override val existsCheckDefinitive: Boolean = true
+    /** 物理文档身份（D6）：文件系统规范路径（取不到返回 null＝不可判定）。 */
+    override val documentIdentity: String?
+        get() = try {
+            "file:" + file.canonicalPath
+        } catch (e: IOException) {
+            null
+        }
 
     companion object {
         private const val TAG = "FileBasedMarkdownFile"
@@ -73,6 +79,12 @@ class FileBasedMarkdownFile(
     }
 
     override fun existsLocked(): Boolean = io.exists(file)
+
+    /** 事务目标读（D6）：文件不存在返回 null（懒创建起步合法）；否则等同直接读。 */
+    override fun readExistingOrNullLocked(): ReadResult? {
+        if (!io.exists(file)) return null
+        return readAllWithStatusLocked()
+    }
 
     // ==================== 算法原语（供基类读—改—写算法调用） ====================
 

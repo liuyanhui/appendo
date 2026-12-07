@@ -384,15 +384,17 @@ class TopicMoveTransactionTest {
         )
     }
 
-    // ==================== T-20：SameDocument 护栏＋existsCheckDefinitive 分派（设计 §21.1） ====================
+    // ==================== T-20→批次二 D6：SameDocument 护栏＋中性契约（documentIdentity／readExistingOrNull） ====================
 
     /**
-     * SAF 语义假目标（existsCheckDefinitive=false）：内容操作委托真实 FileBased；
-     * exists() 一旦被调用即抛——证明非 definitive 目标走「直接 readAllWithStatus」分派、
-     * 不咨询 exists（接口级判别使 JVM 假实现可控覆盖两分支，设计 §25.1）。
+     * SAF 语义假目标：内容操作委托真实 FileBased；[SafLikeTarget.documentIdentity] 缺省 null
+     * （D6：无法判定＝不触发同文档护栏），显式传入可覆盖「非空相等→触发」的接口层契约；
+     * exists() 一旦被调用即抛——证明目标走 readExistingOrNull 缺省实现（直接读）、不咨询 exists。
      */
-    private class SafLikeTarget(private val delegate: FileBasedMarkdownFile) : MarkdownFileOperations {
-        override val existsCheckDefinitive: Boolean = false
+    private class SafLikeTarget(
+        private val delegate: FileBasedMarkdownFile,
+        override val documentIdentity: String? = null
+    ) : MarkdownFileOperations {
         override fun exists(): Boolean = throw IllegalStateException("SAF-like target must not consult exists()")
         override fun append(content: String) = delegate.append(content)
         override fun appendReturningTimestamp(content: String) = delegate.appendReturningTimestamp(content)
@@ -428,6 +430,54 @@ class TopicMoveTransactionTest {
 
         assertEquals(MoveResult.SameDocument, result)
         assertEquals("条目未被删（护栏先于一切读写）", 1, EntryParser.parse(source.readAll()).size)
+    }
+
+    // ---------- D6 增例：身份契约的三态（两个 SAF 同 URI／null 不触发／非空相等触发） ----------
+
+    @Test
+    fun move_sameDocument_twoSafHandlesSameUri_zeroSideEffects() {
+        val entries = buildSource("2026-07-20 10:00:00.000" to "a")
+        val before = source.readAll()
+        var writes = 0
+        val io = object : SafDocumentIo {
+            override fun read(): String? = "# Appendo\n"
+            override fun write(content: String): Boolean { writes++; return true }
+            override fun exists(): Boolean = true
+        }
+        val dir = sourceFile.parentFile!!
+        val a = SafMarkdownFile(io, dir, 1, documentIdentity = "saf:same-uri") { }
+        val b = SafMarkdownFile(io, dir, 1, documentIdentity = "saf:same-uri") { }
+
+        val result = TopicMoveTransaction.move(a, b, keysOf(entries))
+
+        assertEquals("两个 SAF 句柄同 URI → SameDocument（此前 existsCheckDefinitive 分支判不出）", MoveResult.SameDocument, result)
+        assertEquals("零副作用：未写任何文件", 0, writes)
+        assertEquals("旁观文件未动", before, source.readAll())
+    }
+
+    @Test
+    fun move_documentIdentityNull_fakeTarget_guardNotTriggered() {
+        val entries = buildSource("2026-07-20 10:00:00.000" to "a")
+        // 身份缺省 null 的假目标即便委托的是源文件本身，护栏也无法判定＝按不同文档处理（D6 保守取值）
+        val safLikeOverSource = SafLikeTarget(source)
+
+        val result = TopicMoveTransaction.move(source, safLikeOverSource, keysOf(entries))
+
+        assertEquals("null 身份不触发护栏：正常走完事务", MoveResult.Success(moved = 0, skippedExisting = 1, missingFromSource = 0), result)
+        assertEquals("条目已从底层文件删除（move 全语义执行，与护栏无关）", 0, EntryParser.parse(source.readAll()).size)
+    }
+
+    @Test
+    fun move_sameDocument_matchingIdentityFake_guardTriggers() {
+        val entries = buildSource("2026-07-20 10:00:00.000" to "a")
+        val before = source.readAll()
+        // 假实现覆写 documentIdentity 与源相等（file: 命名空间）——接口层契约：非空相等即触发
+        val fake = SafLikeTarget(target, documentIdentity = "file:" + sourceFile.canonicalPath)
+
+        val result = TopicMoveTransaction.move(source, fake, keysOf(entries))
+
+        assertEquals("非空且相等的 documentIdentity → SameDocument（不依赖具体类判断）", MoveResult.SameDocument, result)
+        assertEquals("源未动（护栏零副作用）", before, source.readAll())
     }
 
     @Test
