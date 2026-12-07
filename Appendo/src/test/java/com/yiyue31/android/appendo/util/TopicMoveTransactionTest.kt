@@ -8,7 +8,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import org.junit.Assume.assumeTrue
 import org.mockito.kotlin.mock
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -19,12 +18,12 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * 构造沿 FileBasedMarkdownFileTest 先例：mock Context（FileBasedMarkdownFile 不使用 context，
  * 仅存引用）＋真实临时目录文件，atomicWrite / deleteEntries / move 全走真实 FS 与真实全局锁。
  *
- * Windows 注入适配（T-02 已确立先例，照抄）：
+ * 注入适配：
  * - 读失败注入＝把路径占为目录（`file.mkdirs()`）而非 `setReadable(false)`——Windows 上
  *   File 权限 API 对 JDK 读取拦截不可靠，路径为目录时 FileInputStream 必抛异常；
- * - 写失败注入＝打**文件** `setWritable(false)`（目录只读在 NTFS 不阻断 createTempFile；
- *   renameTo 只读目标被拒 + fallback 直接覆写被拒 → atomicWrite false）。POSIX 上 rename
- *   可替换只读目标、此注入不生效——POSIX 差异与真机目录级 chmod（89(c)）另行覆盖。
+ * - 写失败注入＝经 [FlakyFileIo]（I/O 缝，TD-084）拒 rename＋拒退化覆写——三平台确定性
+ *   生效（原「文件置只读」注入在 POSIX 上 rename 可替换只读目标、空转）；真机目录级
+ *   chmod（89(c)）另行覆盖。
  */
 class TopicMoveTransactionTest {
 
@@ -299,31 +298,36 @@ class TopicMoveTransactionTest {
         assertTrue("目标（目录）无写入痕迹", targetFile.listFiles()!!.isEmpty())
     }
 
-    // ==================== ⑪ 真实 IO 失败打在 deleteEntries 实现上（非注入） ====================
+    // ==================== ⑪ IO 失败打在 deleteEntries 实现上（非 faults 枚举注入） ====================
 
     @Test
-    fun move_realIoFailureOnSourceDeleteEntries_mapsSourceDeleteFailed() {
+    fun move_ioFailureOnSourceDeleteEntries_mapsSourceDeleteFailed() {
         val sourceEntries = buildSource(
             "2026-07-20 09:00:00.000" to "a",
             "2026-07-20 10:00:00.000" to "b"
         )
         assertTrue(target.initHeader())
         val keys = keysOf(sourceEntries)
-        // 真实 IO 失败（非 faults 注入）：源文件置只读——deleteEntries 内 atomicWrite
-        // （renameTo 只读目标被拒 + fallback 直接覆写被拒）返 null（T-02 先例：Windows 打**文件**
-        // 而非目录——目录只读在 NTFS 不阻断 createTempFile；POSIX 上 rename 可替换只读目标、
-        // 注入不生效——真机 89(c) 目录级 chmod 另行覆盖）
-        assumeTrue("本环境可将文件置只读", sourceFile.setWritable(false))
+        // IO 失败（非 faults 枚举注入，TD-084 经 I/O 缝确定性注入）：源句柄另建一个带 FlakyFileIo
+        // 的实例（同一底层文件，buildSource 已用生产句柄写好内容）——deleteEntries 内 atomicWrite
+        // 拒 rename＋拒退化覆写返 null；目标句柄仍用生产实现。三平台一致。
+        val io = FlakyFileIo()
+        val flakySource = FileBasedMarkdownFile(context, sourceFile, io)
+        io.failRename = true
+        io.failOverwrite = true
         try {
             // 直接打在实现上复核：deleteEntries 返回 null（失败）而非 0
-            assertNull("deleteEntries 实现返 null（操作未发生）", source.deleteEntries(keys))
+            assertNull("deleteEntries 实现返 null（操作未发生）", flakySource.deleteEntries(keys))
+            assertTrue("改名路径被真实触发", io.renames > 0)
+            assertTrue("退化覆写路径被真实触发", io.overwrites > 0)
             // move 捕获该 null 并映射 SourceDeleteFailed
-            val result = TopicMoveTransaction.move(source, target, keys)
+            val result = TopicMoveTransaction.move(flakySource, target, keys)
             assertEquals(MoveResult.SourceDeleteFailed(moved = 2, skippedExisting = 0, missingFromSource = 0), result)
             assertEquals("两边都有：目标已写全", 2, EntryParser.parse(target.readAll()).size)
             assertEquals("源未删（写失败注入下删除未发生）", 2, EntryParser.parse(source.readAll()).size)
         } finally {
-            sourceFile.setWritable(true) // 恢复权限（teardown 需可删）
+            io.failRename = false
+            io.failOverwrite = false
         }
     }
 

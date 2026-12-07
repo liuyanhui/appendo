@@ -3,13 +3,13 @@ package com.yiyue31.android.appendo.ui
 import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import com.yiyue31.android.appendo.util.EntryParser
 import com.yiyue31.android.appendo.util.FileBasedMarkdownFile
+import com.yiyue31.android.appendo.util.FlakyFileIo
 import com.yiyue31.android.appendo.util.MarkdownFormatter
 import org.mockito.kotlin.mock
 import java.io.File
@@ -27,11 +27,12 @@ class ArchiveRestoreDeduplicationTest {
     val tmp = TemporaryFolder()
 
     private val context: Context = mock()
+    private val io = FlakyFileIo() // 开关全关＝委托生产实现；写失败用例按需打开（TD-084）
     private lateinit var current: FileBasedMarkdownFile
 
     @Before
     fun setUp() {
-        current = FileBasedMarkdownFile(context, File(tmp.root, "current.md"))
+        current = FileBasedMarkdownFile(context, File(tmp.root, "current.md"), io)
         assertTrue(current.initHeader())
     }
 
@@ -172,14 +173,21 @@ class ArchiveRestoreDeduplicationTest {
         currentHas(ts1 to "entry1")
         val before = current.readAll()
         val archive = archiveOf(ts2 to "entry2", ts3 to "entry3")
-        val file = current.file
-        // 写失败注入沿既有先例：只读目标（POSIX 上 rename 可替换只读目标，此注入不生效）
-        assumeTrue(file.setWritable(false))
+        // 写失败注入（TD-084，经 I/O 缝）：拒 rename＋拒退化覆写——三平台确定性生效。
+        // 本例比 IntegrityTest 的同型用例多守一层：appendMissingEntries 返 null 经
+        // restoreFromFile 映射为 RestoreResult.Failed（映射层需要钉）。
+        val renamesBefore = io.renames
+        val overwritesBefore = io.overwrites
+        io.failRename = true
+        io.failOverwrite = true
         try {
             assertEquals("全有或全无——不存在「追加了一半」", RestoreResult.Failed, restoreFromFile(archive, current))
             assertEquals(before, current.readAll())
+            assertTrue("改名路径被真实触发", io.renames > renamesBefore)
+            assertTrue("退化覆写路径被真实触发", io.overwrites > overwritesBefore)
         } finally {
-            file.setWritable(true)
+            io.failRename = false
+            io.failOverwrite = false
         }
     }
 }

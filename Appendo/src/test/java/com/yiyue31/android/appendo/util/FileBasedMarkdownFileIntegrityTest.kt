@@ -5,7 +5,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -35,8 +34,10 @@ class FileBasedMarkdownFileIntegrityTest {
         return md
     }
 
-    private fun newFile(name: String = "notes.md"): FileBasedMarkdownFile =
-        FileBasedMarkdownFile(context, File(tmp.root, name))
+    private fun newFile(
+        name: String = "notes.md",
+        io: FileBasedDocumentIo = RealFileBasedDocumentIo
+    ): FileBasedMarkdownFile = FileBasedMarkdownFile(context, File(tmp.root, name), io)
 
     /** 第一条（甲）在文件里的全部字节——从文件头到第二条条目块之前。 */
     private fun prefixUpToSecondEntry(content: String): String {
@@ -174,18 +175,26 @@ class FileBasedMarkdownFileIntegrityTest {
 
     @Test
     fun appendMissingEntries_writeFailure_returnsNull_contentIntact_thenRetrySucceeds() {
-        val md = newFile()
+        // 写失败注入（TD-084，经 I/O 缝）：拒 rename＋拒退化覆写——三平台确定性生效，
+        // 替代原「文件置只读」注入（POSIX 上 rename 可替换只读目标、注入不生效）。
+        val io = FlakyFileIo()
+        val md = newFile(io = io)
         md.initHeader()
         md.appendEntry("2026-01-01 10:00:00.000", "a")
         val file = md.file
         val before = file.readText()
-        // 写失败注入沿既有先例：只读目标（POSIX 上 rename 可替换只读目标，此注入不生效）
-        assumeTrue(file.setWritable(false))
+        val renamesBefore = io.renames
+        val overwritesBefore = io.overwrites
+        io.failRename = true
+        io.failOverwrite = true
         try {
             assertNull("写失败＝操作未发生（全有或全无）", md.appendMissingEntries(listOf(ParsedEntry("2026-01-01 11:00:00.000", "b"))))
             assertEquals(before, file.readText())
+            assertTrue("改名路径被真实触发", io.renames > renamesBefore)
+            assertTrue("退化覆写路径被真实触发", io.overwrites > overwritesBefore)
         } finally {
-            file.setWritable(true)
+            io.failRename = false
+            io.failOverwrite = false
         }
         assertEquals(AppendBatchResult(1, 0), md.appendMissingEntries(listOf(ParsedEntry("2026-01-01 11:00:00.000", "b"))))
     }

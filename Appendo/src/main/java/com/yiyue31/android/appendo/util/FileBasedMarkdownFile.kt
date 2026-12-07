@@ -3,13 +3,13 @@ package com.yiyue31.android.appendo.util
 import android.content.Context
 import android.util.Log
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 
 class FileBasedMarkdownFile(
     private val context: Context,
     /** internal：TopicMoveTransaction SameDocument 护栏需按 canonicalPath 比对源/目标同一性（戊批次 T-20） */
-    internal val file: File
+    internal val file: File,
+    /** I/O 缝（TD-066 ⑤／TD-084，批次二设计 D5）：生产＝真实 FS；JVM 测试注入确定性失败。缺省＝生产行为。 */
+    private val io: FileBasedDocumentIo = RealFileBasedDocumentIo
 ) : MarkdownFileOperations {
 
     /** FileBased 的 exists() 直查文件系统，false 可信表示「不存在」（懒创建起步合法）。 */
@@ -79,14 +79,10 @@ class FileBasedMarkdownFile(
         ReadResult(content, recovered = false, failed = readFailed)
     }
 
-    /** 读当前内容并区分失败（TD-012）：Pair(内容, 是否读失败)。调用方持锁。 */
-    private fun readForStatus(): Pair<String, Boolean> = try {
-        FileInputStream(file).use { input ->
-            input.readBytes().toString(Charsets.UTF_8)
-        } to false
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to read file", e)
-        "" to true
+    /** 读当前内容并区分失败（TD-012）：Pair(内容, 是否读失败)。调用方持锁；失败判定在 [FileBasedDocumentIo.read]。 */
+    private fun readForStatus(): Pair<String, Boolean> {
+        val content = io.read(file) ?: return "" to true
+        return content to false
     }
 
     override fun clear(): Boolean = synchronized(FileOperationLock) {
@@ -95,14 +91,13 @@ class FileBasedMarkdownFile(
     }
 
     override fun exists(): Boolean = synchronized(FileOperationLock) {
-        file.exists()
+        io.exists(file)
     }
 
     override fun initHeader(): Boolean = synchronized(FileOperationLock) {
         try {
-            if (!file.exists()) {
-                file.parentFile?.mkdirs()
-                file.createNewFile()
+            if (!io.exists(file)) {
+                io.createNewFile(file)
             }
         } catch (e: Exception) {
             // 外部存储不可写或已满：如实返回失败，由调用方按读失败处置（TD-076——此前异常会一路抛到启动路径）
@@ -174,31 +169,29 @@ class FileBasedMarkdownFile(
      * - 同目录临时件避免 rename 跨文件系统 EXDEV。
      * - 写前清理上次崩溃残留的孤儿临时件：只认本文件的临时件命名（精确匹配，TD-074）。
      * - 全程包异常：建临时文件失败（目录只读、空间满）同样返回 false，不向外抛（TD-076）。
+     * - I/O 经 [FileBasedDocumentIo] 缝（TD-084）：JVM 测试注入确定性失败（拒 rename／拒覆写／
+     *   写入中途抛），三平台一致；命名常量由本方法传入，缝不反向依赖本类。
      * - 调用方须已持 FileOperationLock（本方法不再加锁，避免重复；JVM 内置锁可重入）。
      */
     private fun atomicWrite(content: ByteArray): Boolean {
         val parent = file.parentFile ?: return false
         var tmp: File? = null
         return try {
-            if (!parent.exists()) parent.mkdirs()
-            parent.listFiles { f -> isTempFileOf(file.name, f.name) }?.forEach { it.delete() }
-            val temp = File.createTempFile(file.name + TEMP_PREFIX, TEMP_SUFFIX, parent)
+            io.listSiblings(file).filter { isTempFileOf(file.name, it.name) }.forEach { io.delete(it) }
+            val temp = io.createTemp(parent, file.name + TEMP_PREFIX, TEMP_SUFFIX)
             tmp = temp
-            FileOutputStream(temp).use { output ->
-                output.write(content)
-                output.fd.sync()
-            }
-            if (temp.renameTo(file)) {
+            io.writeAndSync(temp, content)
+            if (io.rename(temp, file)) {
                 true
             } else {
                 // rename 失败 fallback：直接覆写（非原子，但尽力保数据）
-                FileOutputStream(file).use { it.write(content) }
-                temp.delete()
+                io.overwrite(file, content)
+                io.delete(temp)
                 true
             }
         } catch (e: Exception) {
             Log.e(TAG, "atomicWrite failed", e)
-            tmp?.delete()
+            tmp?.let { io.delete(it) }
             false
         }
     }
