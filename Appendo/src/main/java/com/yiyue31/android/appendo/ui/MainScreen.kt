@@ -212,14 +212,13 @@ fun MainScreen(
             try {
                 // 文件 I/O＋解析下放 Dispatchers.IO（2 秒轮询路径也走这里）
                 val (access, newEntries, recovered) = withContext(Dispatchers.IO) {
-                    val config = fileRepository.storageConfig()
-                    val mdFile = openCurrentDocument(context, config)
+                    val mdFile = openCurrentDocument(context, fileRepository) // 唯一取用点：句柄自带写后通知（S7）
                     if (!mdFile.exists()) {
                         // 默认模式：建文件（建不出即读失败，TD-076）；自定义目录：读不到时它不写
                         mdFile.initHeader()
                     }
                     val result = mdFile.readAllWithStatus()
-                    val verdict = evaluateStorageAccess(config.useSaf, result.failed, failedBefore)
+                    val verdict = evaluateStorageAccess(fileRepository.isUsingSAF(), result.failed, failedBefore)
                     if (verdict !is StorageAccess.Readable) {
                         Triple(verdict, null, false)
                     } else {
@@ -299,7 +298,7 @@ fun MainScreen(
     fun deleteEntry(key: EntryKey) {
         try {
             if (getCurrentMarkdownFile().deleteEntry(key)) {
-                fileRepository.setFileLastModified(System.currentTimeMillis())
+                // 写盘成功由句柄 onWritten 自动触碰刷新键（S7）；此处只保留显式刷新
                 refreshEntryCount()
                 showToast(context, Microcopy.TOAST_ENTRY_DELETED)
             } else {
@@ -367,9 +366,8 @@ fun MainScreen(
                 else -> if (outcome.keepRetryState) moveFlow.markFailed() // 对话框 3 保持变「重试」（84(b)）
             }
             if (outcome.refreshMain) {
-                // §6.6：主文件条目增减→立即主动刷新（mtime 双保险，不等 2 秒轮询）；
-                // 移入 SourceDeleteFailed 例外同理（源可能已部分移除，即刻如实反映）
-                fileRepository.setFileLastModified(System.currentTimeMillis())
+                // §6.6：主文件条目增减→立即主动刷新，不等 2 秒轮询（mtime 键已由句柄 onWritten 触碰，
+                // 移入 SourceDeleteFailed 同理——源可能已部分移除，即刻如实反映）
                 refreshEntryCount()
             }
             showToast(context, outcome.toast ?: return@launch)
@@ -468,9 +466,7 @@ fun MainScreen(
                         val result = mdFile.readAllWithStatus()
                         if (!result.failed) {
                             EntryParser.migrateLegacyIsolation(result.content)?.let { migrated ->
-                                if (mdFile.writeAll(migrated)) {
-                                    fileRepository.setFileLastModified(System.currentTimeMillis())
-                                }
+                                mdFile.writeAll(migrated) // 写成功由句柄 onWritten 自动触碰刷新键（S7）
                             }
                         }
                     }
@@ -1004,7 +1000,7 @@ fun MainScreen(
             // /simplify 收敛：核心逻辑共享 tryEditSave；core 不清对话框状态（调用方成功后统一清）。
             // 按 key 保存（specs 110）：作用于所点的那一条，同时间戳的另一条不受影响
             return tryEditSave(context, getCurrentMarkdownFile(), entry.entryKey, entry.content, editContent) {
-                fileRepository.setFileLastModified(System.currentTimeMillis())
+                // 写盘成功由句柄 onWritten 自动触碰刷新键（S7）
                 refreshEntryCount()
             }
         }
@@ -1125,7 +1121,7 @@ fun MainScreen(
          */
         fun performAppendSave(): Boolean {
             val saved = tryAppend(context, getCurrentMarkdownFile(), inputContent, Microcopy.TOAST_APPENDED, true) {
-                fileRepository.setFileLastModified(System.currentTimeMillis())
+                // 写盘成功由句柄 onWritten 自动触碰刷新键（S7）
                 refreshEntryCount()
             } != null
             if (!saved) onAppendFailed()
@@ -1135,7 +1131,7 @@ fun MainScreen(
         /** 日历路径核心（75 先落盘；不带查重旁注沿现状）。返回落盘内容供预填。 */
         fun performAppendForCalendar(): String? {
             val appended = tryAppend(context, getCurrentMarkdownFile(), inputContent, Microcopy.TOAST_APPENDED, false) {
-                fileRepository.setFileLastModified(System.currentTimeMillis())
+                // 写盘成功由句柄 onWritten 自动触碰刷新键（S7）
                 refreshEntryCount()
             }
             if (appended == null) onAppendFailed()

@@ -12,8 +12,10 @@ class FileBasedMarkdownFile(
     /** internal：文件路径；身份标识经 [documentIdentity]（规范路径）比对源/目标同一性（D6） */
     internal val file: File,
     /** I/O 缝（TD-066 ⑤／TD-084，批次二设计 D5）：生产＝真实 FS；JVM 测试注入确定性失败。缺省＝生产行为。 */
-    private val io: FileBasedDocumentIo = RealFileBasedDocumentIo
-) : BaseMarkdownFile() {
+    private val io: FileBasedDocumentIo = RealFileBasedDocumentIo,
+    /** 写盘成功后的回调：只在「当前文档」句柄上注入（S7），其余构造点缺省空实现。 */
+    onWritten: () -> Unit = {}
+) : BaseMarkdownFile(onWritten) {
 
     /** 物理文档身份（D6）：文件系统规范路径（取不到返回 null＝不可判定）。 */
     override val documentIdentity: String?

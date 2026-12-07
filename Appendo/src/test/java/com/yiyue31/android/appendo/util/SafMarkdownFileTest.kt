@@ -64,8 +64,8 @@ class SafMarkdownFileTest {
     private val prefix = SafRecoveryFiles.prefixFor(uriString)
     private val legacyPrefix = SafRecoveryFiles.legacyPrefixFor(424242)
 
-    private fun md() = SafMarkdownFile(io, dir, prefix) { syncs += it }
-    private fun dualMd() = SafMarkdownFile(io, dir, prefix, legacyRecoveryPrefix = legacyPrefix) { syncs += it }
+    private fun md() = SafMarkdownFile(io, dir, prefix, syncDirectory = { syncs += it })
+    private fun dualMd() = SafMarkdownFile(io, dir, prefix, legacyRecoveryPrefix = legacyPrefix, syncDirectory = { syncs += it })
 
     private val bakFile get() = SafRecoveryFiles.backup(dir, prefix)
     private val pendingFile get() = SafRecoveryFiles.pending(dir, prefix)
@@ -431,7 +431,7 @@ class SafMarkdownFileTest {
 
     @Test
     fun noopDocument_everyOperationReportsFailure() {
-        val handle = SafMarkdownFile(NoopSafIo(), dir, prefix) {}
+        val handle = SafMarkdownFile(NoopSafIo(), dir, prefix, syncDirectory = {})
         assertTrue(handle.readAllWithStatus().failed)
         assertFalse(handle.initHeader())
         assertFalse(handle.exists())

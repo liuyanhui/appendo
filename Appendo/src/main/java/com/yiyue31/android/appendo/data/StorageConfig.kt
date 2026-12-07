@@ -27,10 +27,18 @@ fun FileRepository.storageConfig(): StorageConfig {
     return StorageConfig(useSaf = uri != null, uri = uri, defaultFile = getDefaultFile())
 }
 
-/** 按配置快照建当前数据文件的句柄。 */
-fun openCurrentDocument(context: Context, config: StorageConfig): MarkdownFileOperations =
-    MarkdownFileFactory.create(context, config.useSaf, config.uri, config.defaultFile)
-
-/** 便捷入口：重读配置并建句柄。 */
-fun openCurrentDocument(context: Context, repository: FileRepository): MarkdownFileOperations =
-    openCurrentDocument(context, repository.storageConfig())
+/**
+ * 按配置快照建当前数据文件的句柄（**唯一取用点**，批次二 S7／TD-064）。
+ *
+ * 只留这一个重载：`onWritten` 固定注入 `repository.setFileLastModified(...)`——经此取出的句柄
+ * 写盘成功后自动触碰刷新键（2 秒轮询随之刷新主列表），调用方不再手工补调；只传配置快照的旧重载
+ * 已删（不留取出无通知句柄的绕行口）。主题文档、归档件、恢复件处置不经此——它们不带通知。
+ */
+fun openCurrentDocument(context: Context, repository: FileRepository, config: StorageConfig = repository.storageConfig()): MarkdownFileOperations =
+    MarkdownFileFactory.create(
+        context,
+        config.useSaf,
+        config.uri,
+        config.defaultFile,
+        onWritten = { repository.setFileLastModified(System.currentTimeMillis()) }
+    )

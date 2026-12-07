@@ -10,6 +10,7 @@ import androidx.lifecycle.lifecycleScope
 import com.yiyue31.android.appendo.data.FileRepository
 import com.yiyue31.android.appendo.data.ThemePreferences
 import com.yiyue31.android.appendo.data.openCurrentDocument
+import com.yiyue31.android.appendo.data.StorageConfig
 import com.yiyue31.android.appendo.data.storageConfig
 import com.yiyue31.android.appendo.ui.Microcopy
 import com.yiyue31.android.appendo.ui.showToast
@@ -86,16 +87,18 @@ class ShareReceiverActivity : ComponentActivity() {
         val success = try {
             // Check if SAF mode is still valid
             val safValid = config.useSaf && fileRepo.isFileUriValid()
+            // 批次二 S7（D9）：两条分支合流到唯一取用点——失效分支清配置后按明确指向默认文件的
+            // 快照建句柄（不再直接实例化实现类），并消除「刚清配置就与主界面切换并发、写入目标漂移」
+            // 的竞态；回退后的句柄与主界面同源、自带写后通知（mtime 由 onWritten 自动触碰）。
             val markdownFile = if (safValid) {
-                openCurrentDocument(this, config)
+                openCurrentDocument(this, fileRepo, config)
             } else {
-                // SAF URI 无效 → 回退默认文件
                 if (config.useSaf) {
                     Log.w(TAG, "SAF URI invalid, falling back to default file")
                     fileRepo.clearFileUri()
                     fellBackToDefault = true
                 }
-                FileBasedMarkdownFile(config.defaultFile)
+                openCurrentDocument(this, fileRepo, StorageConfig(useSaf = false, uri = null, defaultFile = config.defaultFile))
             }
             if (!markdownFile.exists()) {
                 markdownFile.initHeader()
@@ -112,10 +115,6 @@ class ShareReceiverActivity : ComponentActivity() {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to append content", e)
             false
-        }
-
-        if (success) {
-            fileRepo.setFileLastModified(System.currentTimeMillis())
         }
 
         return when {

@@ -66,7 +66,8 @@ class MoveOutcomeMappingTest {
 
     @Test
     fun failures_moveOut_plainFamily_keepRetry() {
-        for (r in listOf(MoveResult.SourceReadFailed, MoveResult.TargetWriteFailed, MoveResult.SourceDeleteFailed(1, 0, 0))) {
+        // SourceDeleteFailed 不在此族：批次二 Δ2 起移出方向目标（主文件）已写全→refreshMain=true（见专门用例）
+        for (r in listOf(MoveResult.SourceReadFailed, MoveResult.TargetWriteFailed)) {
             val o = MoveOutcomeMapping.map(r, MoveVerb.MOVE_OUT, useSAF = false, sourceName = source, targetName = target)
             assertEquals("统一兜底句＋重试保持：$r", Microcopy.TOAST_MOVE_OUT_FAILED, o.toast)
             assertTrue(o.keepRetryState)
@@ -160,11 +161,13 @@ class MoveOutcomeMappingTest {
     }
 
     @Test
-    fun sourceDeleteFailed_moveOut_noRefresh() {
+    fun sourceDeleteFailed_moveOut_refreshes() {
+        // 批次二 Δ2（2026-12-07 用户裁定接受）：移出方向源删失败时目标＝主文件已写全——
+        // 此前 refreshMain=false 是一次漏刷（句柄 onWritten 已触碰刷新键，字段与「主文档已变更」对齐）
         val o = MoveOutcomeMapping.map(MoveResult.SourceDeleteFailed(1, 0, 0), MoveVerb.MOVE_OUT, useSAF = false, sourceName = "S", targetName = "主列表")
         assertEquals(Microcopy.TOAST_MOVE_OUT_FAILED, o.toast)
         assertTrue(o.keepRetryState)
-        assertFalse("移出源删失败＝主题侧部分移除，主文件未动不刷新", o.refreshMain)
+        assertTrue("目标（主文件）已写全→refreshMain 与主文档已变更对齐（工作区不消费该字段）", o.refreshMain)
     }
 
     @Test

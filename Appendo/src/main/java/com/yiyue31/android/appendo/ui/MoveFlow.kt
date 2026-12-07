@@ -283,11 +283,13 @@ internal object MoveOutcomeMapping {
             if (verb == MoveVerb.MOVE_IN) Microcopy.toastMoveFailedTargetWrite()
             else Microcopy.TOAST_MOVE_OUT_FAILED
         )
-        // 移入方向特例：源＝主文件已部分移除（「两边都有」软中间态）——保持重试＋即刻如实刷新（§6.6）
+        // 「两边都有」软中间态——保持重试＋即刻如实刷新（§6.6）。批次二 Δ2：移出方向的
+        // refreshMain 也改为 true——目标（主文件）已写全，句柄 onWritten 已触碰刷新键，这里
+        // 让 refreshMain 与「主文档内容已变更」对齐（工作区不消费该字段，零副作用）。
         is MoveResult.SourceDeleteFailed -> fail(
             if (verb == MoveVerb.MOVE_IN) Microcopy.toastMoveFailedSourceDelete()
             else Microcopy.TOAST_MOVE_OUT_FAILED,
-            refreshMain = verb == MoveVerb.MOVE_IN
+            refreshMain = true
         )
         MoveResult.SameDocument -> MoveOutcome(
             toast = Microcopy.toastSameTopicGuard(),

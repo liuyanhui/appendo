@@ -125,9 +125,7 @@ internal fun RestoreConfirmDialog(
                             runCatching { restoreFromFile(file, openCurrentDocument(context, fileRepository)) }
                                 .getOrDefault(RestoreResult.Failed)
                         }
-                        if (result is RestoreResult.Appended && result.added > 0) {
-                            fileRepository.setFileLastModified(System.currentTimeMillis())
-                        }
+                        // 写盘成功由当前文档句柄的 onWritten 自动触碰刷新键（S7）——免写时句柄不通知
                         restoreToast(result)?.let { showToast(context, it) }
                         onConfirmed()
                     }

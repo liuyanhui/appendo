@@ -10,10 +10,24 @@ import android.util.Log
  *   （`*Locked` 系列），加锁统一在本类收口成 final 模板方法——子类不再各自 `synchronized`；
  * - 子类经 [readForWrite]／[writeWhole] 提供算法所需的两个原语（写路径读、全文落盘）。
  *
+ * 写后通知（TD-063 余项／TD-064，S7）：构造参数 [onWritten] 只在**真正写盘成功之后**由
+ * [notifyWritten] 单点调用——读失败中止、写失败、免写（added==0／无命中／未命中）均不调用；
+ * 回调异常 runCatching 隔离，绝不逆转已落盘的写结果（Δ6）。缺省空实现＝不带通知的句柄
+ * （主题文档、归档件、恢复件处置——它们写的是别的文件，不该刷新主列表）。
+ *
  * 行为等价（Δ4）：失败日志由本类统一打，tag 仍取 `javaClass.simpleName`＝各实现类名（与现状一致）；
- * 文案统一为 FileBased 侧措辞——只影响 logcat 文案。本类不带写后回调（S4 纯搬运）；`onWritten` 在 S7 加入。
+ * 文案统一为 FileBased 侧措辞——只影响 logcat 文案。
  */
-abstract class BaseMarkdownFile : MarkdownFileOperations {
+abstract class BaseMarkdownFile(
+    /** 写盘成功后的回调（只在「当前文档」句柄上注入；见类 doc）。 */
+    private val onWritten: () -> Unit = {}
+) : MarkdownFileOperations {
+
+    /** 写盘成功后单点触发回调（调用方持锁内）。异常隔离：回调自身抛异常只记日志，不逆转写结果。 */
+    protected fun notifyWritten() {
+        runCatching { onWritten() }
+            .onFailure { Log.w(javaClass.simpleName, "onWritten callback failed", it) }
+    }
 
     // ==================== 子类钩子（调用方已持 FileOperationLock；实现里不得再加锁） ====================
 
@@ -61,9 +75,18 @@ abstract class BaseMarkdownFile : MarkdownFileOperations {
         synchronized(FileOperationLock) { readAllWithStatusLocked() }
 
     final override fun writeAll(content: String): Boolean =
-        synchronized(FileOperationLock) { writeAllLocked(content) }
+        synchronized(FileOperationLock) {
+            val ok = writeAllLocked(content)
+            if (ok) notifyWritten()
+            ok
+        }
 
-    final override fun clear(): Boolean = synchronized(FileOperationLock) { clearLocked() }
+    final override fun clear(): Boolean =
+        synchronized(FileOperationLock) {
+            val ok = clearLocked()
+            if (ok) notifyWritten()
+            ok
+        }
 
     final override fun exists(): Boolean = synchronized(FileOperationLock) { existsLocked() }
 
@@ -81,7 +104,7 @@ abstract class BaseMarkdownFile : MarkdownFileOperations {
             try {
                 val current = readForWrite() ?: return@synchronized null // 读失败中止：禁止 header+新条目全量重写（TD-012）
                 val timestamp = EntryParser.nextTimestamp(current)
-                if (appendEntryInternal(timestamp, content, current)) timestamp else null
+                if (appendEntryInternal(timestamp, content, current)) { notifyWritten(); timestamp } else null
             } catch (e: Exception) {
                 Log.e(javaClass.simpleName, "Failed to append content", e)
                 null
@@ -93,7 +116,7 @@ abstract class BaseMarkdownFile : MarkdownFileOperations {
         synchronized(FileOperationLock) {
             try {
                 val current = readForWrite() ?: return@synchronized false // 读失败中止（TD-012）
-                appendEntryInternal(timestamp, content, current)
+                appendEntryInternal(timestamp, content, current).also { if (it) notifyWritten() }
             } catch (e: Exception) {
                 Log.e(javaClass.simpleName, "Failed to appendEntry content", e)
                 false
@@ -114,7 +137,7 @@ abstract class BaseMarkdownFile : MarkdownFileOperations {
                 val current = readForWrite() ?: return@synchronized null // 读失败中止不写（TD-012）
                 val (newContent, result) = EntryParser.buildContentWithAppendedMissing(current, entries)
                 if (result.added == 0) return@synchronized result // 全部已存在：免写
-                if (writeWhole(newContent, current)) result else null
+                if (writeWhole(newContent, current)) { notifyWritten(); result } else null
             } catch (e: Exception) {
                 Log.e(javaClass.simpleName, "Failed to append entries", e)
                 null
@@ -128,7 +151,7 @@ abstract class BaseMarkdownFile : MarkdownFileOperations {
                 val current = readForWrite() ?: return@synchronized null // 读失败中止不写（TD-012）
                 val (newContent, deleted) = EntryParser.buildContentWithoutEntries(current, keys)
                 if (deleted == 0) return@synchronized 0 // 无命中：内容不变，免一次写（幂等重试面）
-                if (writeWhole(newContent, current)) deleted else null
+                if (writeWhole(newContent, current)) { notifyWritten(); deleted } else null
             } catch (e: Exception) {
                 Log.e(javaClass.simpleName, "Failed to deleteEntries", e)
                 null
@@ -142,7 +165,7 @@ abstract class BaseMarkdownFile : MarkdownFileOperations {
                 val current = readForWrite() ?: return@synchronized false
                 val span = EntryParser.findEntrySpan(current, key) ?: return@synchronized false
                 val newLines = EntryParser.buildUpdatedLines(current.lines(), span, newContent)
-                writeWhole(newLines.joinToString("\n"), current)
+                writeWhole(newLines.joinToString("\n"), current).also { if (it) notifyWritten() }
             } catch (e: Exception) {
                 Log.e(javaClass.simpleName, "Failed to update entry", e)
                 false

@@ -17,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.mockito.ArgumentMatchers
+import org.mockito.ArgumentMatchers.any
 import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.ArgumentMatchers.eq
 import org.mockito.Mockito.mockStatic
@@ -75,6 +76,8 @@ class FileRepositoryStorageTest {
             .thenAnswer { store[it.getArgument(0)] = it.getArgument(1); editor }
         whenever(editor.putString(ArgumentMatchers.anyString(), ArgumentMatchers.anyString()))
             .thenAnswer { store[it.getArgument(0)] = it.getArgument(1); editor }
+        whenever(editor.putLong(ArgumentMatchers.anyString(), ArgumentMatchers.anyLong()))
+            .thenAnswer { store[it.getArgument(0)] = it.getArgument(1); editor }
         whenever(editor.remove(ArgumentMatchers.anyString()))
             .thenAnswer { store.remove(it.getArgument<String>(0)); editor }
 
@@ -86,6 +89,8 @@ class FileRepositoryStorageTest {
             .thenAnswer { store.containsKey(it.getArgument<String>(0)) }
         whenever(prefs.getString(ArgumentMatchers.anyString(), ArgumentMatchers.any()))
             .thenAnswer { store[it.getArgument<String>(0)] as? String ?: it.getArgument(1) }
+        whenever(prefs.getLong(ArgumentMatchers.anyString(), ArgumentMatchers.anyLong()))
+            .thenAnswer { store[it.getArgument<String>(0)] as? Long ?: it.getArgument(1) }
 
         context = mock()
         whenever(context.getSharedPreferences("appendo", Context.MODE_PRIVATE)).thenReturn(prefs)
@@ -132,6 +137,46 @@ class FileRepositoryStorageTest {
     // ---------- 句柄随持久化配置走（specs 108 技术前提、TD-072） ----------
 
     @Test
+    fun openCurrentDocument_currentDocWrite_notifiesTouchingRefreshKey() {
+        // 批次二 S7（TD-064）：经唯一取用点取出的句柄写盘成功后自动触碰 file_last_modified。
+        // 默认模式（FileBased）：真实临时目录写一次，键被写上时间戳。
+        uris.withParsing {
+            val before = repository.getFileLastModified()
+            val md = openCurrentDocument(context, repository)
+            assertTrue((md as FileBasedMarkdownFile).initHeader())
+            assertTrue(md.append("写后通知测试"))
+            val after = repository.getFileLastModified()
+            assertTrue("写成功后刷新键被触碰", after > before)
+        }
+    }
+
+    @Test
+    fun openCurrentDocument_currentDocWrite_notifiesTouchingRefreshKey_safMode() {
+        // 自定义目录模式（SAF）：句柄由 mock resolver 供 I/O——用可读可写的 provider 行为验证通知路径成立
+        useSafDocument(NEW)
+        whenever(resolver.openInputStream(any())).thenReturn(java.io.ByteArrayInputStream("# Appendo\n".toByteArray()))
+        whenever(resolver.openOutputStream(any(), any())).thenReturn(mock())
+        uris.withParsing {
+            val before = repository.getFileLastModified()
+            val md = openCurrentDocument(context, repository)
+            assertTrue(md is SafMarkdownFile)
+            assertTrue(md.append("saf 写后通知"))
+            assertTrue("SAF 写成功同样触碰刷新键", repository.getFileLastModified() > before)
+        }
+    }
+
+    @Test
+    fun topicDocWrite_outsideTakePoint_doesNotTouchRefreshKey() {
+        // 主题文档不经取用点构造（无回调）：写成功不触碰刷新键——不误刷主列表
+        val topicFile = File(tempDir, "topics").apply { mkdirs() }.resolve("t.md")
+        val topicMd = FileBasedMarkdownFile(topicFile)
+        assertTrue(topicMd.initHeader())
+        val before = repository.getFileLastModified()
+        assertTrue(topicMd.append("主题条目"))
+        assertEquals("主题写入不触碰主列表刷新键", before, repository.getFileLastModified())
+    }
+
+    @Test
     fun storageConfig_followsPersistedPreferences_onEveryCall() {
         useSafDocument(NEW)
         uris.withParsing {
@@ -165,7 +210,7 @@ class FileRepositoryStorageTest {
         store["use_saf"] = true
         val config = repository.storageConfig()
         assertFalse(config.useSaf)
-        assertTrue(openCurrentDocument(context, config) is FileBasedMarkdownFile)
+        assertTrue(openCurrentDocument(context, repository) is FileBasedMarkdownFile)
     }
 
     // ---------- 切换先校验后提交（TD-080） ----------

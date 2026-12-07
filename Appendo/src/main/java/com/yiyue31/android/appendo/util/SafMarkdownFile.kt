@@ -32,16 +32,19 @@ class SafMarkdownFile internal constructor(
      */
     private val legacyRecoveryPrefix: String? = null,
     /** 目录项落盘钩子：生产实现见 [AndroidFs.syncDirectory]，JVM 测试注入空操作或记录器。 */
-    private val syncDirectory: (File) -> Unit
-) : BaseMarkdownFile() {
+    private val syncDirectory: (File) -> Unit,
+    /** 写盘成功后的回调：只在「当前文档」句柄上注入（S7），其余构造点缺省空实现。 */
+    onWritten: () -> Unit = {}
+) : BaseMarkdownFile(onWritten) {
 
-    constructor(context: Context, uri: Uri) : this(
+    constructor(context: Context, uri: Uri, onWritten: () -> Unit = {}) : this(
         io = AndroidSafDocumentIo(context, uri),
         recoveryDir = context.filesDir,
         recoveryPrefix = SafRecoveryFiles.prefixFor(uri.toString()),
         documentIdentity = "saf:$uri",
         legacyRecoveryPrefix = SafRecoveryFiles.legacyPrefixFor(uri.hashCode()),
-        syncDirectory = AndroidFs::syncDirectory
+        syncDirectory = AndroidFs::syncDirectory,
+        onWritten = onWritten
     )
 
     private companion object {

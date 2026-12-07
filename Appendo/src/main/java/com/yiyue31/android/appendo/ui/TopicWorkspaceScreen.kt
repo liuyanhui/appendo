@@ -270,9 +270,7 @@ fun TopicWorkspaceScreen(
                 is MoveResult.Success -> {
                     // 移出方向：主列表刷新信号（A12——不直接调用 MainScreen 方法）；
                     // 缓存失效随自建提醒退役删除（R 批次，specs 16.C）
-                    if (outcome.refreshMain) {
-                        fileRepository.setFileLastModified(System.currentTimeMillis())
-                    }
+                    // 主文件写成功由移出目标句柄的 onWritten 自动触碰刷新键（S7）——目标经唯一取用点取得
                     moveFlow.close()
                     exitSelectionMode()
                     reloadKey++
