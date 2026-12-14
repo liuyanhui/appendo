@@ -172,15 +172,15 @@ class WriteNotifyTest {
         val io = FakeSafIo(null) // 读失败＝写入中止
         val md = safMd(n, io)
 
-        assertTrue(md.append("a") == false || true) // append 返回值取决于实现——只要不通知即可
-        // 直接断言各写方法在读失败下不通知
-        md.appendReturningTimestamp("x")
-        md.appendEntry("2026-01-01 00:00:00.000", "x")
-        md.appendMissingEntries(listOf(ParsedEntry("2026-01-01 00:00:00.000", "x")))
-        md.deleteEntries(setOf(EntryKey("x", "x")))
-        md.updateEntry(EntryKey("x", "x"), "y")
-        md.writeAll("z")
-        md.clear()
+        assertFalse(md.append("a"))
+        assertEquals(null, md.appendReturningTimestamp("x"))
+        assertFalse(md.appendEntry("2026-01-01 00:00:00.000", "x"))
+        assertEquals(null, md.appendMissingEntries(listOf(ParsedEntry("2026-01-01 00:00:00.000", "x"))))
+        assertEquals(null, md.deleteEntries(setOf(EntryKey("x", "x"))))
+        assertFalse(md.updateEntry(EntryKey("x", "x"), "y"))
+        assertFalse(md.writeAll("z"))
+        assertFalse(md.clear())
+        assertTrue("SAF 读失败早退：全矩阵零写入", io.writes.isEmpty())
         assertEquals("SAF 读失败早退：全矩阵零通知", 0, n.count)
     }
 

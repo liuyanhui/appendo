@@ -384,7 +384,7 @@ JVM 366 → 382 / 0 失败 / 0 跳过（TD-094 ＋8、TD-095 ＋5、TD-096 ＋3�
 
 ## 架构评审批次二「当前文档单点归属与存储重构」 — 结项登记（2026-12-07）
 
-> 设计 `docs/design/batch2-refactor-design.md`（v0.2，2026-12-04 三方评审修订、2026-12-07 用户定稿——§13 Q1~Q6 全按建议）；计划 `docs/plans/active/batch2-refactor-plan.md`；分支 `batch2-refactor`，S1~S8 每步独立提交、全量 JVM 先绿后进（382 → 433 / 0 / 0 / 37 类）。真机受影响面回归（计划 S10）待执行——本节只登记代码与 JVM 落地；上文各条原文不改，状态以本节为准。
+> 设计 `docs/design/batch2-refactor-design.md`（v0.2，2026-12-04 三方评审修订、2026-12-07 用户定稿——§13 Q1~Q6 全按建议）；计划 `docs/plans/completed/batch2-refactor-plan.md`；分支 `batch2-refactor`，S1~S8 每步独立提交、全量 JVM 先绿后进（382 → 433 / 0 / 0 / 37 类）。真机受影响面回归（计划 S10）待执行——本节只登记代码与 JVM 落地；上文各条原文不改，状态以本节为准。
 
 **已修（代码落地＋JVM 覆盖）**
 
@@ -401,7 +401,22 @@ JVM 366 → 382 / 0 失败 / 0 跳过（TD-094 ＋8、TD-095 ＋5、TD-096 ＋3�
 | TD-090 | 新名＝URI 字符串 SHA-256 前 8 字节 16 位小写 hex；`legacyPrefixFor` 兼容；`ensureConsistent` 两阶段判定（只读预检→清理→**至多一次**主文件回写，杜绝串联回写覆写成旧版）；`releaseRecoveryFiles` 双前缀契约；写成功后 `runCatching` 清旧名孤立 `.bak` |`9c2e219`（S6） |
 | TD-020 ④ | rename 失败退化覆写成功：首个确定性用例（此前任何平台无覆盖） |`bb883f5`（S2） |
 
-**顺带修复（Δ2，2026-12-07 用户裁定接受）**：移出方向「目标已写全、源删除失败」时主列表随即出现刚移出的条目——此前主文件变了却不刷新，要等下一次写入或冷启动。`MoveOutcomeMapping` 对 `SourceDeleteFailed` 两方向 `refreshMain` 均为 true；TC-047 已补步骤＋判据（`qa/test-cases.md` v1.4.0）。
+**顺带修复（Δ2，2026-12-07 用户裁定接受）**：移出方向「目标已写全、源删除失败」时主列表随即出现刚移出的条目——此前主文件变了却不刷新，要等下一次写入或冷启动。`MoveOutcomeMapping` 对 `SourceDeleteFailed` 两方向 `refreshMain` 均为 true；TC-047 已补步骤＋判据（`qa/test-cases.md` v1.4.0）。 **订正（2026-12-10 真机新旧对照）**：重构前包回到主列表同样立即可见移出的条目（主列表回栈时重新组合并重读文件），「要等下一次写入或冷启动」不成立；Δ2 的内部差异（这一支现在也触碰刷新键）属实但用户不能感觉到，定性改为等价。详见设计 §11 勘误。
 
 **残余**：升级前用过、升级后不再访问的自定义目录，其旧名孤立 `.bak` 留在私有目录（不参与判定）；FileBased＋SAF 混合指向同一物理文件的同文档判定仍是既有局限（SAF URI 不透明）；宿主侧删除的 9 处手工调用无 JVM 用例，靠设计 §5 对照表与真机受影响面回归守底；写临时件中途失败的自清理已有确定性用例，生产实现内部 fsync 失败仍靠代码审读（设计 §14）。
 
+
+## 架构评审批次二 — 真机验收登记（2026-12-08 ～ 2026-12-14）
+
+> 受影响面 38 例在 RMX3560／qa 包上全部执行：37 例通过，TC-080（P1 性能）只有机检旁证、人眼走查未做；逐例结论与证据位置、过程注见 `docs/plans/completed/batch2-refactor-plan.md` §3／§5；脚本在 `qa/suites/batch2-refactor/`（收编说明见 `qa/README.md`）。验收期间没有发现产品缺陷——中止与订正都在脚本侧与环境侧。Δ2 的订正（顺带修复→等价）已记在上文批次二结项登记里。
+
+**随验收新增（可后置）**
+
+| TD | 内容 | 处置 |
+|---|---|---|
+| TD-097 | 断点续跑的恢复函数只经 `--restore-only` 演练验证，而演练从「上一腿刚过」的起点态出发；真实中断几乎都落在腿的中途。七份脚本已按「腿内被中断」逐份走查补强（配置变更组撤回 K1、S 组换回被换成目录的数据文件等）；真实续跑发生过四次（配置变更组、归档组（一）、自定义目录两组各一次），都接上了 | 可后置：做一轮「中断演练」（每腿中途杀进程再续跑）后结案 |
+| TD-098 | `qa/lib` 的条目块正则（`entries_of`）会把应用删除靠后条目后留下的双 `---` 尾（TD-002）算进上一条的内容；批次二脚本改用应用解析器口径（`qa/suites/batch2-refactor/common.py` 的 `app_entries`）绕开 | 可后置：给 `qa/lib` 补应用口径的解析器并加一条能变红的自检 |
+| TD-099 | `TopicMoveTransaction.move` 步骤 0 读 `source.documentIdentity`／`target.documentIdentity` 未包 `runCatching`，且 `FileBasedMarkdownFile.documentIdentity` 只 `catch (IOException)`——理论上 `File.canonicalPath` 抛非 `IOException`（如 `SecurityException`）会逃出 `move()`（旧版用 `runCatching { … }.getOrDefault(false)` 兜全部异常）。2026-12-14 `/code-review` 发现；私有目录触发概率极低，未为它打破已验收构建 | 可后置：下批在 `TopicMoveTransaction` 步骤 0 改为 `runCatching { … }.getOrNull()`（或 `documentIdentity` 兜 `Exception`）并补单测 |
+| TD-100 | 批次二 S7 拆除手工刷新后残留 2 处过期 KDoc：`ui/TopicWorkspaceScreen.kt` 顶注释仍提「移出方向 setFileLastModified」、`ui/MainScreen.kt#runArchiveAction` 注释仍写「主文件 mtime 键仅主界面触碰」（另 `ui/ArchiveFlow.kt#runArchive` 可补注「主题归档不写主文件」防误读）。2026-12-14 `/code-review` 发现 | 可后置：下批顺手更新注释（`src/main` 本批保持与已验收构建逐字一致） |
+
+**环境事实（换机、换 ROM 先核对；详见套件 README「这台 ROM 上的环境事实」）**：`cmd uimode night` 之后切回 `custom_schedule` 不重算（两步还原）；`screenrecord` 段错误（连拍＋帧计数代替）；`uiautomator dump` 一份约 3 秒（「第一眼」读数天然滞后十几秒）；手机自动来消息可能把别的应用顶到前台——护栏会中止，等空闲后从断点续跑。

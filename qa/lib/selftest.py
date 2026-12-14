@@ -271,6 +271,67 @@ def t_ev_log():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+UIMODE_DUMP = ('mStartDreamImmediatelyOnDock=true  mNightMode=3 (custom_schedule)  mOverrideOn/Off=false/false\n'
+               ' waitScreenOff=false mComputedNightMode=false customStart=22:00 customEnd06:20 mCarModeEnableFlags=0\n'
+               '  mCurUiMode=0x11 mUiModeLocked=false mSetUiMode=0x11')      # 2026-12-09 RMX3560 的 dumpsys uimode（节选）
+
+
+def t_ev_night():
+    d = UIMODE_DUMP
+    assert ev.night_dump_dark(d) is False and ev.night_dump_dark('  mCurUiMode=0x21 ') is True and ev.night_dump_dark('') is False
+    assert ev.night_schedule_wants_dark(d, '14:30:00') is False              # 白天
+    assert ev.night_schedule_wants_dark(d, '22:00:00') is True               # 跨午夜区间：左端含
+    assert ev.night_schedule_wants_dark(d, '23:59:59') is True and ev.night_schedule_wants_dark(d, '03:00:00') is True
+    assert ev.night_schedule_wants_dark(d, '06:20:00') is False              # 右端不含
+    assert ev.night_schedule_wants_dark('mNightMode=1', '23:00:00') is None  # 没有日程（按日落日出等）
+    day = d.replace('customStart=22:00 customEnd06:20', 'customStart=08:00 customEnd=18:00')   # 不跨午夜、带等号的写法
+    assert ev.night_schedule_wants_dark(day, '12:00:00') is True and ev.night_schedule_wants_dark(day, '20:00:00') is False
+
+    def scenario(mode, dark, answer=True):
+        """跑一遍 restore_night，返回 (发过的命令, 证据行)。系统按这台 ROM 的真实脾气模拟：显式 yes／no 立刻生效，
+        切回 custom_schedule 不重算（停在原深浅）。"""
+        st, calls, lines = {'mode': mode, 'dark': dark}, [], []
+
+        def fake_sh(cmd, *a, **k):
+            calls.append(cmd)
+            if not answer:
+                return ''
+            if cmd.startswith('cmd uimode night '):
+                m = cmd.rsplit(' ', 1)[1]
+                st['dark'] = (m == 'yes') if m in ('yes', 'no') else st['dark']
+                st['mode'] = m
+                return ''
+            if cmd == 'dumpsys uimode':
+                return UIMODE_DUMP.replace('mCurUiMode=0x11', 'mCurUiMode=0x21' if st['dark'] else 'mCurUiMode=0x11')
+            if cmd == 'cmd uimode night':
+                return 'Night mode: ' + st['mode']
+            if cmd == 'date +%H:%M:%S':
+                return '14:30:00'                                              # 日程此刻＝浅色
+            return ''
+
+        # ev() 在 ev 模块里按全局名解析——先把证据行收集器换上再跑；sleep 不真等
+        def run_it():
+            patched(ev.time, 'sleep', lambda s: None, lambda: ev.restore_night())
+        patched(ev, 'sh', fake_sh, lambda: patched(ev, 'ev', lines.append, run_it))
+        sets = [c for c in calls if c.startswith('cmd uimode night ') and c != 'cmd uimode night']
+        return sets, lines, st['dark']
+
+    sets, lines, _ = scenario('custom_schedule', False)                       # 已是日程此刻的浅色：什么都不动
+    assert sets == [] and lines == [], (sets, lines)
+    sets, lines, dark = scenario('yes', True)                                 # 停在深色：先显式设浅色再切回日程，并核位
+    assert sets == ['cmd uimode night no', 'cmd uimode night custom_schedule'] and dark is False, (sets, dark)
+    assert len(lines) == 1 and 'yes → custom_schedule' in lines[0] and '系统深浅＝浅色' in lines[0], lines
+    sets, lines, _ = scenario('yes', True, answer=False)                      # 设备没应答：不动、记一行
+    assert sets == [] and len(lines) == 1 and '读不到' in lines[0], (sets, lines)
+    old = ev.night_schedule_wants_dark
+    try:
+        ev.night_schedule_wants_dark = lambda dump, hms: None                 # 读不到日程：只切设置
+        sets, lines, _ = scenario('yes', True)
+    finally:
+        ev.night_schedule_wants_dark = old
+    assert sets == ['cmd uimode night custom_schedule'] and '读不到日程' in lines[0], (sets, lines)
+
+
 # ---------------------------------------------------------------- 系统选择器与配置 pk
 
 def t_pk():
@@ -484,6 +545,7 @@ if __name__ == '__main__':
     CHECKS = (('路径推导', t_paths), ('adb 查找顺序', t_find_adb), ('坐标解析', t_box), ('界面树解析', t_parse),
               ('目标定位', t_find), ('字面量小件', t_literals), ('toast 时间筛', t_toast),
               ('条目块比对', t_ev_entries), ('界面条目与核卡', t_ev_ui), ('证据日志', t_ev_log),
+              ('夜间模式还原（两步）', t_ev_night),
               ('系统选择器与配置', t_pk), ('adb backup 解码', t_abk), ('路径拼接不丢分隔符', t_path_join),
               ('用例解析规则（样例）', t_tc_index), ('真实用例目录', t_catalog), ('脚本预检（全量过 lint）', t_lint_all),
               ('发布脚本的用法守卫与备份不覆盖', t_release))

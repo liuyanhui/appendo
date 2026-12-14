@@ -236,6 +236,24 @@ def share_expect(pattern, timeout=6.0):
 NIGHT_ORIG = 'custom_schedule'
 
 
+def night_dump_dark(dump):
+    """`dumpsys uimode` 的输出里系统此刻是否深色（mCurUiMode 的夜间位；读不到按浅色）。"""
+    m = re.search(r'mCurUiMode=0x([0-9a-f]+)', dump)
+    return bool(m) and (int(m.group(1), 16) & 0x30) == 0x20
+
+
+def night_schedule_wants_dark(dump, hms):
+    """日程（customStart／customEnd，跨午夜的区间也算）在 hms（'HH:MM:SS'）这一刻是否深色；输出里没有日程（如按日落日出）返回 None。"""
+    ms = re.search(r'customStart=(\d\d):(\d\d) customEnd=?(\d\d):(\d\d)', dump)
+    if not ms:
+        return None
+    s = int(ms.group(1)) * 3600 + int(ms.group(2)) * 60
+    e = int(ms.group(3)) * 3600 + int(ms.group(4)) * 60
+    h, mi, sec = [int(x) for x in hms.strip().split(':')]
+    t = h * 3600 + mi * 60 + sec
+    return (s <= t < e) if s <= e else (t >= s or t < e)
+
+
 DLG = ('移入主题', '新建主题…', '新建主题', '编辑条目', '手动输入内容', '删除条目', '追加到当前文档', '归档',
        '数据文件访问已失效', '重新选择文件', '选择存储位置')
 
@@ -257,13 +275,33 @@ def to_main(max_steps=8):
     raise Fail('回不到主界面浏览态：' + repr([n['text'] for n in ns if n['text']][:8]))
 
 
-def restore_night():
-    """脚本改过系统深浅模式时，无论成败都还原成会话开始时的 custom_schedule。"""
+def night_state():
+    """(夜间模式设置, 系统此刻是否深色, 日程此刻是否深色——读不到日程时 None)。"""
+    dump = sh('dumpsys uimode')
     cur = sh('cmd uimode night').replace('Night mode:', '').strip()
-    if cur != NIGHT_ORIG:
-        sh('cmd uimode night ' + NIGHT_ORIG)
+    return cur, night_dump_dark(dump), night_schedule_wants_dark(dump, sh('date +%H:%M:%S'))
+
+
+def restore_night():
+    """脚本改过系统深浅模式时，无论成败都还原成会话开始时的 NIGHT_ORIG，并确认系统真的回到日程此刻的深浅。
+    实测 2026-12-08（RMX3560／Android 14）：`cmd uimode night yes` 之后再 `cmd uimode night custom_schedule`，
+    系统服务不重算（mComputedNightMode 停在 true）——整机一直停在深色直到下一个日程边界（那次手机深色了 34 分钟）。
+    所以先显式设成日程此刻的值，再切回 NIGHT_ORIG，并核对 mCurUiMode；读不到日程（如按日落日出）时只切设置并如实记一行。
+    读不到当前设置（设备没应答）就不动它，记一行。"""
+    cur, dark, want = night_state()
+    if not cur:
+        ev('⚠ 读不到系统夜间模式设置（设备没应答？），没有动它')
+        return
+    if cur == NIGHT_ORIG and (want is None or dark == want):
+        return
+    if want is not None:
+        sh('cmd uimode night %s' % ('yes' if want else 'no'))
         time.sleep(1.0)
-        ev('还原系统夜间模式：%s → %s' % (cur, sh('cmd uimode night').replace('Night mode:', '').strip()))
+    sh('cmd uimode night ' + NIGHT_ORIG)
+    time.sleep(1.0)
+    cur2, dark2, want2 = night_state()
+    ev('还原系统夜间模式：%s → %s；系统深浅＝%s（日程此刻应为 %s）' % (
+        cur, cur2, '深色' if dark2 else '浅色', '读不到日程' if want2 is None else ('深色' if want2 else '浅色')))
 
 
 def run(main, night=False):

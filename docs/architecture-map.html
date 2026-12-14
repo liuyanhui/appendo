@@ -286,8 +286,8 @@ body.solo>.wrap>#solo-on{display:block !important;margin-top:24px}
   <p class="lead">Appendo 是一个极简的 Android 速记应用：从系统分享或手动输入收集文字，全部追加进一个 Markdown 文件。这一页用图说清三件事——系统由哪些组件组成、批次二重构动到哪里、测试子项目怎么接在架构上。</p>
   <div class="meta">
     <span class="tag">附图，非权威源——与 <code>docs/architecture.md</code> 不一致以它为准</span>
-    <span class="tag">基线 <code>main @ 22e579b</code>（v1.6.2）</span>
-    <span class="tag">快照 2026-12-03</span>
+    <span class="tag">基线 <code>v1.6.2</code> ＋ 批次二重构（已验收）</span>
+    <span class="tag">快照 2026-12-14</span>
   </div>
 </header>
 <noscript><p class="callout warn" style="margin-top:16px">这一页的图由脚本画出，需要开启 JavaScript 才能看到。</p></noscript>
@@ -402,7 +402,7 @@ body.solo>.wrap>#solo-on{display:block !important;margin-top:24px}
 <!-- ============================================================ 四 -->
 <section class="sec" id="batch2">
   <div class="sec-h"><span class="no">四</span><h2>批次二改动影响</h2></div>
-  <p class="lead">批次二「当前文档单点归属与存储重构」是纯重构：不改 <code>docs/specs.md</code>，对外的行为与判据不变。它动的是两件事——util/ 里两个存储实现的重复骨架与接口陷阱，以及四个入口写完文件后「通知界面刷新」的方式。下图只画与这次重构有关的组件。<strong>已于 2026-12-07 落地</strong>（S1–S8 逐步提交，JVM 382→433 全绿；真机受影响面回归待执行）——「改后」视图即现状。</p>
+  <p class="lead">批次二「当前文档单点归属与存储重构」是纯重构：不改 <code>docs/specs.md</code>，对外的行为与判据不变。它动的是两件事——util/ 里两个存储实现的重复骨架与接口陷阱，以及四个入口写完文件后「通知界面刷新」的方式。下图只画与这次重构有关的组件。<strong>已于 2026-12-07 落地</strong>（S1–S8 逐步提交，JVM 382→433 全绿；真机受影响面回归 2026-12-08～12-14 执行通过，见 <code>docs/plans/completed/batch2-refactor-plan.md</code>）——「改后」视图即现状。</p>
 
   <div class="stats">
     <div class="stat"><b>17</b><span><span class="sw mod" style="width:10px;height:10px"></span> 修改的组件（微调 2、配合 1）</span></div>
@@ -560,10 +560,10 @@ StateSavers（6 枚 Saver）  完全不动——不重开 TD-051 的验收面</d
 
   <div class="stats">
     <div class="stat"><b>103</b><span>用例表行（现行 102、退役 1）</span></div>
-    <div class="stat"><b>73</b><span>P0 发布门禁</span></div>
+    <div class="stat"><b>74</b><span>P0 发布门禁</span></div>
     <div class="stat"><b>24</b><span>P1 质量门</span></div>
     <div class="stat"><b>4</b><span>P2 回归池</span></div>
-    <div class="stat"><b>1</b><span>级别待定（TC-051）</span></div>
+    <div class="stat"><b>1</b><span>退役（TC-068）</span></div>
   </div>
   <p class="small muted" style="margin-top:8px">数字由 <code>python -I qa/tools/tc_index.py check</code> 数出。按「方式」列：JVM 52、真机 47、adb 注入 2、构建 1、退役 1。</p>
 
@@ -572,7 +572,7 @@ StateSavers（6 枚 Saver）  完全不动——不重开 TD-051 的验收面</d
     <div class="panel">
       <div class="flow-h"><h4>JVM 单元测试</h4><span class="chip keep">不碰设备</span></div>
       <dl class="kv" style="margin-top:10px">
-        <dt>在哪</dt><dd><code>Appendo/src/test/</code>——33 个测试类、382 个用例</dd>
+        <dt>在哪</dt><dd><code>Appendo/src/test/</code>——37 个测试类、433 个用例</dd>
         <dt>测什么</dt><dd>条目协议、两个存储实现（自定义目录那个经可注入的 I/O 缝）、两个事务、结果映射、状态保全的纯核心</dd>
         <dt>怎么跑</dt><dd><code>./gradlew :Appendo:testDebugUnitTest --rerun --max-workers=1</code></dd>
         <dt>原则</dt><dd>读不了 Android 的路径，把 I/O 抽成缝再测（先例 <code>util/SafDocumentIo</code>），不为测试去改生产的异常边界</dd>
@@ -697,7 +697,7 @@ python -I qa/lib/lint.py &lt;脚本.py&gt; …     # 新写或改过的验收脚
 </section>
 
 <footer class="foot">
-  Appendo 架构地图 · 快照 2026-12-03 · 基线 main @ 22e579b（v1.6.2）· 权威源 <code>docs/architecture.md</code>、<code>qa/test-cases.md</code>、<code>docs/plans/debt-tracker.md</code>
+  Appendo 架构地图 · 快照 2026-12-14 · v1.6.2 ＋ 批次二重构已验收 · 权威源 <code>docs/architecture.md</code>、<code>qa/test-cases.md</code>、<code>docs/plans/debt-tracker.md</code>
 </footer>
 
 </div>
@@ -1256,7 +1256,7 @@ python -I qa/lib/lint.py &lt;脚本.py&gt; …     # 新写或改过的验收脚
       (n.tds.length ? '<div class="chips" style="margin:0 0 10px">' + n.tds.map(chipTd).join(' ') + '</div>' : '') +
       '<div class="path">' + esc(n.path || n.file) + '</div>' +
       '<ul>' + n.items.map(function (x) { return '<li>' + fmt(x) + '</li>'; }).join('') + '</ul>' +
-      '<div class="hint">批次二已于 2026-12-07 落地（JVM 433 全绿；真机受影响面回归待执行）。架构现状以 docs/architecture.md 为准。</div>';
+      '<div class="hint">批次二已于 2026-12-07 落地（JVM 433 全绿；真机受影响面回归 2026-12-08～12-14 通过）。架构现状以 docs/architecture.md 为准。</div>';
   }
 
   // 点卡片（或聚焦后按回车、空格）：选中并在右侧显示详情

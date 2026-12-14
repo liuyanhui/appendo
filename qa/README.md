@@ -31,7 +31,7 @@
 | `abk.py` | 经 `adb backup` 取 qa 包的文件字节（这台 ROM 上 `run-as` 读不了外部私有目录）与 `.ab` 解码 |
 | `oplus.py` | realme「安装增强防护」引导页的分步驾驶（只认安装／安全类系统界面） |
 | `lint.py` | 脚本预检：未定义的名字、导入的目标模块里不存在的名字、开头的 bootstrap 指不到 `qa/lib` |
-| `selftest.py` | 免真机自检（17 项）：驾驭库与用例工具里不碰 adb 的部分、`qa/` 下全部脚本过一遍预检、发布脚本不上设备也能验的两件事 |
+| `selftest.py` | 免真机自检（18 项）：驾驭库与用例工具里不碰 adb 的部分、`qa/` 下全部脚本过一遍预检、发布脚本不上设备也能验的两件事、夜间模式还原 |
 | `waitidle.sh` | 等用户放下手机（只读 `dumpsys`，不碰前台） |
 | `seed-topics.sh` | 造数：往 qa 包内部 `files/topics/` 注入「N 主题 × M 条」（TC-080／081、TC-041／047 的前置） |
 
@@ -87,6 +87,7 @@ python -I qa/lib/drv.py ui                 # 看当前界面（前台不是 qa �
 python -I qa/lib/drv.py tap '手动输入'      # 按文字点按；多义会报错不点
 python -I qa/lib/drv.py md                 # 读默认数据文件（RMX3560 上改用 abk.py）
 python -u -I qa/suites/batch1-data-integrity/<脚本>.py [子命令]
+bash qa/suites/batch2-refactor/run_all.sh [脚本名 …]   # 批次二回归套件：一键跑全套或指定几份（每份自成一体、可重跑，见该目录 README）
 bash qa/lib/waitidle.sh                    # 等用户放下手机
 ```
 
@@ -115,8 +116,8 @@ bash qa/lib/waitidle.sh                    # 等用户放下手机
 
 - 写死坐标：`ev.close_shade`（`input tap 540 2276`）、`ev.tap_outside_dialog`（缺省 `(540, 2100)`）、`ev.swipe_right_at`（`150 → 930`），以及套件脚本里个别桌面翻页滑动；
 - 系统界面文案与 resource-id：选择器（`pk.py`）、备份确认框（`abk.py`）、安装防护页（`oplus.py`，含按比例点「继续安装」的算法）；
-- 夜间模式：`ev.NIGHT_ORIG = 'custom_schedule'` 是这台 ROM 的日程夜间模式名，`restore_night()` 会还原成它；
-- 通道：这台 ROM 上 `run-as` 读不了外部私有目录（改走 `adb backup`），`am kill` 与「不保留活动」被拒（`run-as … kill -9` 可行）。通道备忘见 `docs/plans/completed/data-integrity-plan.md` §4。
+- 夜间模式：`ev.NIGHT_ORIG = 'custom_schedule'` 是这台 ROM 的日程夜间模式名，`restore_night()` 会还原成它。**这台 ROM 上 `cmd uimode night yes|no` 之后直接切回日程模式，系统服务不重算**（整机停在改后的深浅直到下一个日程边界，2026-12-08 踩到）——所以 `restore_night()` 先显式设成日程此刻的值、再切回日程模式，并核对 `dumpsys uimode` 的深浅位；读不到日程时只切设置并记一行；
+- 通道：这台 ROM 上 `run-as` 读不了外部私有目录（改走 `adb backup`，或 `adb shell cat`／`adb push` 直达——2026-12-08 实测可用，设备路径要经 Python 发，写在 Git Bash 命令行上会被 MSYS 改写），`am kill` 与「不保留活动」被拒（`run-as … kill -9` 可行），`screenrecord` 段错误。通道备忘见 `docs/plans/completed/data-integrity-plan.md` §4 与 `qa/suites/batch2-refactor/README.md`。
 
 ## 收编说明（2026-12-03）
 
@@ -153,3 +154,32 @@ bash qa/lib/waitidle.sh                    # 等用户放下手机
   - `rel.py` 不带参数会抛异常、`local.properties` 里的 `\uXXXX` 不解码、一处计数写错——都改了。没改的一条：环境变量 `ADB` 的值不校验文件是否存在（显式指定就原样用，已在环境变量表写明）。
 - **审计带出的一个真问题**：`qa/release/` 三份脚本的 bootstrap 多写了一级（照搬了 `qa/suites/<批次>/` 的写法），脚本自己导不进来；而当时的预检替它去 `qa/lib` 找到了模块，所以没暴露。已修，并补上两道闸：`lint.py` 的第三项检查，与自检里的「全部脚本过预检」。教训记在这里——**验证器不能和被验的东西共用同一条假设**。
 - **没有做的**：收编后**未在真机上重跑**（当时手机未连接）。驾驭库与套件脚本在仓库版本下的第一次真机实跑，将随批次二验收进行；在那之前，它们的真机行为以收编前（2026-11-27 ～ 12-02）的执行记录为准。
+
+## 收编说明（2026-12-10，批次二）
+
+**来历**。批次二（架构评审批次二「当前文档单点归属与存储重构」）的真机回归脚本自 2026-12-08 起在本机 `qa/out/` 下调试（`b2_*.py`），2026-12-10 收进 `suites/batch2-refactor/`：8 份脚本＋共用件 `common.py`＋一键跑法 `run_all.sh`＋索引 README。
+
+**收进来的**
+
+| 内容 | 去向 |
+|---|---|
+| `b2_common.py` | `common.py`——按名读 `Microcopy` 的 `mc()`、钉住散落字面的 `src_pin`、应用口径的条目解析 `app_entries`、两条文件通道（`adb shell` 直达外部私有目录、`run-as` 读内部目录）、连拍与帧计数、带脚本位置的外壳 `run_b2`、断点续跑的 `Legs` |
+| `b2_a.py`、`b2_m.py`、`b2_m2.py`、`b2_tw.py`、`b2_cfg.py`、`b2_s.py`、`b2_rec.py`、`b2_047_ab.py` | `a_basic_share`、`m1_archive`、`m2_topic_archive`、`tw_topics`、`cfg_recreate`、`s1_saf_invalid`、`s2_saf_recover`、`d2_move_out_ab` |
+| 夜间模式还原的两步做法 | 并入 `lib/ev.py`（`night_state`／`restore_night`），自检加「夜间模式还原（两步）」一项 |
+
+**收编时做过的改动**
+
+- 机械改写：定位 `qa/lib` 的 bootstrap 向上两级、`from b2_common import …` 改成 `from common import …`、docstring 里的用法路径与文件名；每处替换核对了命中次数。机械改写留下的毛病——六份脚本用法行里的 `<脚本>.py.py`——2026-12-11 订正。
+- `b2_a.py` 原先与当前目录相关、用的是 `ev.run` 外壳，收编时换成与其它脚本一致的两行 bootstrap 与 `run_b2` 外壳，并补上开头的空闲等待、装机构建核对与比对字面的源码钉；正文未动。
+- 收编后没有立即上真机：仓库版在这台机器上的第一次实跑从 2026-12-10 下午起（批次二 S10），逐例结论在批次二计划 §3。
+
+**2026-12-11 追加：断点续跑**
+
+用户要求长脚本随时保存进度、能从断点处继续（手机随时可能被拿走）。`common.py` 加了 `Legs`——每过一腿，进度立刻落盘到 `out/b2-progress.json`；下次再跑同一份脚本，从第一腿没过的接着跑。七份脚本全部拆腿：正文一行没改（只多一层缩进），逐腿做过 AST 等价比对；写法、腿数与各腿的续跑起点见 [`suites/batch2-refactor/README.md`](./suites/batch2-refactor/README.md)。`run_all.sh` 相应改了两处：护栏中止后的重试即断点续跑；手机不在（adb 里没有设备）立刻停、退出码 3。2026-12-11 按用户要求把记录记细：每份的起跑与结束、腿与步的打点、中止原因都写进 `out/b2-status.log`（时间线）与 `out/b2-status.txt`（一行现状）；会话不在时（额度用完）脚本在下一个腿边界自己停下（会话租约，环境变量 `B2_SESSION_HB`，细则见套件 README）。
+
+**核对到什么程度**
+
+- `lint.py` 对套件全部脚本通过；`py_compile` 通过；`tc_index.py check` 通过（零悬空引用）。
+- 离线预检（调试期工具，不入库）：`mc()` 调用逐个求值、`%` 格式化占位数核对、`src_pin` 字面在源码里逐一找到；块式脚本的腿与 `PLAN` 成对、次序一致。
+- 免真机自检：`python -I qa/suites/batch2-refactor/common.py` 共 54 项（字面求值器 17 项＋进度逻辑 37 项——函数式与块式各走一遍中断→续跑→完成→重跑跳过、进度走到一半时演练，再走改码／`--from`／`--fresh`／演练／换构建／文件写坏、腿内打点、时间线与一行现状、会话租约）。
+- 续跑路径（各腿的恢复函数）平时跑不到，靠 `--restore-only` 在真机上逐腿演练；演练与实跑的结论记在批次二计划 §3。

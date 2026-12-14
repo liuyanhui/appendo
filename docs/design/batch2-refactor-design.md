@@ -1,9 +1,9 @@
 # 当前文档单点归属与存储重构设计（架构评审落地·批次二）
 
 > **状态**：**定稿 v0.2（2026-12-04 三方评审修订，2026-12-07 经用户确认）**——§13 开放问题 Q1~Q6 全部按建议裁定（见修订记录）。未开分支，未动应用代码；进入 SDLC 阶段 3 制定计划。
-> **归属**：2026-11-25 四角色架构设计评审的落地批次二。评审记录 `docs/plans/completed/arch-review-handoff.md`；债务 `docs/plans/debt-tracker.md` TD-063～066、TD-084、TD-090；续接入口 `docs/plans/active/batch2-refactor-handoff.md`（§2 范围、§3 已裁定事项）。
+> **归属**：2026-11-25 四角色架构设计评审的落地批次二。评审记录 `docs/plans/completed/arch-review-handoff.md`；债务 `docs/plans/debt-tracker.md` TD-063～066、TD-084、TD-090；续接入口 `docs/plans/active/batch2-refactor-handoff.md`（§2 范围、§3 已裁定事项；已随 2026-12-14 收尾删除）。
 > **性质**：纯重构，行为等价。不改需求（`docs/specs.md` 不动），不改对外判据；与现状有出入的地方逐条列在 §11，经用户确认才算数。
-> **计划**：设计确认后制定 `docs/plans/active/batch2-refactor-plan.md`。
+> **计划**：设计确认后制定，已执行完毕并归档——`docs/plans/completed/batch2-refactor-plan.md`（2026-12-14；路径随动）。
 > **代码基线**：v1.6.2 `18d82e2`（`main @ 22e579b`，其后只多了文档与测试子项目 `qa/`）。JVM 基线 382 用例／33 个测试类。本文引用一律写 `文件#符号`，不写行号。
 
 | 日期 | 变更人 | 摘要 |
@@ -12,6 +12,7 @@
 | 2026-12-04 | Claude ＋ 三方评审 | v0.2 评审修订（架构师／资深工程师／资深测试并行读码评审）：① TD-090 双前缀恢复改两阶段判定（只读预检→单次回写），补齐清理顺序、异常隔离、UTF-8 小写 hex 编码与 `releaseRecoveryFiles` 返回契约；② `BaseMarkdownFile` 统一收口 `FileOperationLock` 模板方法与 `runCatching` 隔离的 `notifyWritten()`，明确 `public abstract class` 可见性；③ `SafMarkdownFile` 次构造补 `documentIdentity` 并为两后端加命名空间前缀（`file:`/`saf:`）；④ `FileBasedDocumentIo` 消除对 `FileBasedMarkdownFile` 常量的反向依赖，并拆 `createTemp`＋`writeAndSync`（9 原语）消除最后一条不可测清理路径，`FlakyFileIo` 拆独立开关并记调用计数；⑤ `executeMove` 明确返回 `Job?`、防重入、**禁在取消路径复位 `executing`**（守 TD-051）、隔离 `firstMoveGuide` 异常，并同步 `MoveOutcomeMapping` 对 Δ2 的 `refreshMain`；⑥ 收窄 `MarkdownFileFactory` 为 `internal`、消除分享回退分支的并发重读竞态；⑦ 补齐 §9.4 真机面数据安全用例、修正 Δ2 在 TC-047 的步骤补法、校准 §1.3 口径 5 机检命令、§8/§9.2/§10/§12 漏项与测试类改名 `BaseMarkdownFileTest` |
 | 2026-12-07 | Yiyue | **定稿确认**：§13 Q1~Q6 全部按建议裁定——Q1 接受 Δ2 顺带修复并给 TC-047 补一步＋一句判据；Q2 `FileBasedDocumentIo` 按 9 原语切（顺带闭 TD-020 ④）；Q3 TD-090 旧名恢复件按 URI 两阶段惰性消费、不做启动期全局清扫；Q4 删两参 `openCurrentDocument` 重载并把 `MarkdownFileFactory` 收窄为 `internal`；Q5 `executeMove` 做成 `ui/MoveFlow.kt` 顶层函数（返 `Job?`）；Q6 四个新测试类按 §9.1 命名落位并挂 TC-ID。进入阶段 3 计划 |
 | 2026-12-07 | Claude | 落地勘误（S3）：§8.2 的 ArchiveTransactionTest 实为 **3 处构造＋11 处 `ArchiveTransaction.run`**（合计 14 与设计一致，拆分口径以代码为准）；S1~S8 已按 §10 逐步落地于分支 `batch2-refactor`（JVM 382→433），真机受影响面回归（S10）待执行 |
+| 2026-12-10 | Yiyue + Claude | **Δ2 勘误**（S10 真机新旧对照，经用户确认）：§11 追加勘误——「目标已写全、源删除失败」这一支现在也经句柄触碰刷新键，内部差异属实；但重构前包回到主列表同样立即可见移出的条目（`MainScreen` 回栈时重新组合、`LaunchedEffect(Unit)` 无条件重读文件），Δ2 的定性由「顺带修复」改为「等价（内部信号对齐）」；TC-047 补的那一步与判据保留作回归判据，「先红」没有出现 |
 
 **权威输入**：`debt-tracker.md` TD-063～066／084／090（缺陷事实与用户裁定）＞ `docs/architecture.md` §3／§4／§6（现状）＞ `qa/test-cases.md` v1.3.7（判据与门槛）＞ handoff §3（已裁定勿重议）＞ `CODINGRULES.md`（编码纪律）。
 
@@ -727,6 +728,8 @@ S2 排在 S4 之前：先把写失败用例变成三个平台都真正执行，�
 | Δ6 | 移入时 `firstMoveGuide` 消费异常不再中断 `executeMove` 收尾（`runCatching` 隔离）；`onWritten` 回调异常不再逆转已落盘的写成功结果 | 正常路径无感；异常路径避免 UI 卡在执行态或误报写失败 | 防御 |
 
 Δ2 的建议处置：JVM 侧由 `WriteNotifyTest` 钉住「事务目标写成功即通知」；真机侧 TC-047（移出失败重试）的打断点正是「源删失败、目标已写全」，但现状步骤停留在工作区观察不到主列表——须在 TC-047 **补一步＋一句判据**：「失败态下按返回回到主列表 → 主列表随即出现这些条目（现状不出现，先红后绿）→ 再进工作区 → `chmod 700` → 重试」。修改步骤与判据须经用户确认（§13 Q1）。
+
+**Δ2 勘误（2026-12-10，S10 真机新旧对照，经用户确认）**：上表 Δ2 与上面「Δ2 的建议处置」一段里关于用户可见性的判断（「现状不出现，先红后绿」）不成立。同一份步骤分别装重构前包（`main@befbbea`＝v1.6.2 代码）与批次二包实测：失败态下重构前包不触碰刷新键（前后读数相同），批次二包触碰（1796873073605 → 1796873336119）——**内部差异属实**；但重构前包在失败态下按返回回到主列表，第一眼同样是「已收集 8 条」、移出的两条各 1 处，其后 60 秒读数不变。原因：`MainScreen` 在主题页／工作区叠上来时离开组合树，回栈时重新组合，`LaunchedEffect(Unit)` 无条件重读文件——这一支本就不依赖刷新键。**订正后的 Δ2**：「移出时目标已写全、源删除失败」这一支现在也经句柄触碰刷新键，与文件现状保持一致；**用户不能感觉到**，定性由「顺带修复」改为「等价（内部信号对齐）」。TC-047 补的那一步与判据保留（两版都过，作回归判据），「先红」没有出现；`MoveOutcomeMapping` 的 `refreshMain=true` 对齐不变（工作区不消费该字段）。批次二包按同一份步骤回到主列表的第一眼读数见计划 §3「S10 执行记录」；TC-047 补步在批次二包上的结论见同处。
 
 ---
 
