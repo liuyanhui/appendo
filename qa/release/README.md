@@ -20,12 +20,9 @@ python -u -I qa/release/rel.py after       # 与基线比对：数据文件（sh
 辅助：`rel_probe.py`（只读探查，只出数量与是否）、`rel_diag.py`（冷启冒烟中止后的只读诊断，打印前把共享存储路径抹掉）。
 上一次的发布记录见 [`docs/plans/completed/data-integrity-plan.md`](../../docs/plans/completed/data-integrity-plan.md) §4。
 
-## 每次发布前要改的字面
+## 版本号来源
 
-以下按 v1.6.2 写死，收编时原样保留：
-
-- `rel.py` `install()` 里的 `versionName=1.6.2`、`versionCode=15`；
-- `rel.py` 证据文案里的「v1.6.2」。
+2026-12-14 起，`rel.py` 通过 `app_version()` 自动从 `Appendo/build.gradle.kts` 读取 `versionName` 与 `versionCode`，不再在脚本里硬编码，发版前只需更新 `build.gradle.kts`。
 
 ## 红线
 

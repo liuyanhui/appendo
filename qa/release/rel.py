@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""v1.6.2 发布——正式包（日常包）的备份、覆盖安装、冷启冒烟（TC-001）与前后核对。
+"""正式包（日常包）发布核对：备份、覆盖安装、冷启冒烟（TC-001）与前后核对。
 
 铁律：不打印日常包任何文件的名字、路径与内容，只输出数量、大小、是否；界面树只取「已收集 N 条」这一个数
 和若干已知文案是否出现，取完即弃、不落盘。
+版本号与 versionCode 自动从 Appendo/build.gradle.kts 读取，不硬编码。
 用法：python -u -I rel.py before | install | smoke | after
 """
 import hashlib
@@ -18,7 +19,7 @@ from urllib.parse import unquote
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'lib'))  # qa/lib：驾驭库
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # 本目录：发布脚本放在同一个目录
-from drv import (ADB, APK_DEBUG, DAILY, EXT_DAILY, OUT, Fail, run, sh, execout, focus,  # noqa
+from drv import (ADB, APK_DEBUG, DAILY, EXT_DAILY, OUT, REPO_DIR, Fail, run, sh, execout, focus,  # noqa
                  user_idle_secs, wait_user_idle, q)
 from ev import ev
 
@@ -32,6 +33,17 @@ MAIN_ACT = DAILY + '/com.yiyue31.android.appendo.MainActivity'
 TS = re.compile(r'^## \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}', re.M)
 KNOWN = ('数据文件访问已失效', '读取数据文件失败', '检测到上次异常退出', '该文件不可写', '读取失败', '追加失败',
          '重试', '重新选择文件', '回退默认')
+
+
+def app_version():
+    """从 Appendo/build.gradle.kts 读取预期 (versionName, versionCode)，不硬编码。"""
+    p = os.path.join(REPO_DIR, 'Appendo', 'build.gradle.kts')
+    txt = open(p, encoding='utf-8').read()
+    mn = re.search(r'versionName\s*=\s*"([^"]+)"', txt)
+    mc = re.search(r'versionCode\s*=\s*(\d+)', txt)
+    if not mn or not mc:
+        raise Fail('从 %s 读不到 versionName / versionCode' % p)
+    return mn.group(1), int(mc.group(1))
 
 
 def sp():
@@ -122,9 +134,10 @@ def before():
             'entries': k, 'ext': rows_ext, 'int': rows_int}
     with open(BK + '/baseline.json', 'w', encoding='utf-8') as f:
         json.dump(base, f, ensure_ascii=False)
-    ev('v1.6.2 发布前基线（只读）：正式包＝%s；数据文件 %d 字节、sha256 前 16 位 %s、修改时间 %s、时间戳标题 %d 条；'
+    ver_name, _ = app_version()
+    ev('v%s 发布前基线（只读）：正式包＝%s；数据文件 %d 字节、sha256 前 16 位 %s、修改时间 %s、时间戳标题 %d 条；'
        '外部私有目录 %d 个文件（%d 字节）；内部 %d 个文件（%d 字节）。备份三件落在 %s（数据文件原文、外部目录 tar、内部目录 tar）' % (
-           base['mode'], size, h[:16], mt, k, len(rows_ext), sum(r[1] for r in rows_ext),
+           ver_name, base['mode'], size, h[:16], mt, k, len(rows_ext), sum(r[1] for r in rows_ext),
            len(rows_int), sum(r[1] for r in rows_int), BK))
 
 
@@ -143,12 +156,13 @@ def install():
     v = sh('dumpsys package %s | grep -E "versionName|versionCode|lastUpdateTime"' % DAILY)
     p = sh('pm path %s' % DAILY).replace('package:', '').strip().splitlines()[0]
     h = sh('sha256sum %s' % q(p)).split()[0]
-    ok = ('versionName=1.6.2' in v and 'versionCode=15' in v and h == local)
+    ver_name, ver_code = app_version()
+    ok = ('versionName=%s' % ver_name in v and 'versionCode=%d' % ver_code in v and h == local)
     ev('覆盖安装正式包：adb install -r Success；%s；装机 APK 与本地 APK 的 sha256 %s（%s）' % (
         '；'.join(x.strip() for x in v.splitlines() if 'versionCode' in x[:14] or 'versionName' in x or 'lastUpdateTime' in x),
         '相同' if h == local else '不同', h[:16]))
     if not ok:
-        raise Fail('装机后的版本或字节与预期不符')
+        raise Fail('装机后的版本或字节与预期（%s/%d）不符' % (ver_name, ver_code))
 
 
 def ui_probe():
@@ -208,9 +222,10 @@ def after():
     rows_int, _ = tree('int')
     c_ext = compare(base['ext'], rows_ext)
     c_int = compare(base['int'], rows_int)
-    ev('v1.6.2 发布后核对：数据文件 %d 字节（原 %d）、sha256 %s、修改时间 %s（原 %s）；外部私有目录 %d 个文件——与备份逐项比较 相同 %d／变了 %d／少了 %d／新增 %d；'
+    ver_name, _ = app_version()
+    ev('v%s 发布后核对：数据文件 %d 字节（原 %d）、sha256 %s、修改时间 %s（原 %s）；外部私有目录 %d 个文件——与备份逐项比较 相同 %d／变了 %d／少了 %d／新增 %d；'
        '内部 %d 个文件——相同 %d／变了 %d／少了 %d／新增 %d' % (
-           size, base['size'], '与备份相同' if h == base['sha'] else '与备份不同（前 16 位 %s → %s）' % (base['sha'][:16], h[:16]),
+           ver_name, size, base['size'], '与备份相同' if h == base['sha'] else '与备份不同（前 16 位 %s → %s）' % (base['sha'][:16], h[:16]),
            mt, base['mtime'], len(rows_ext), c_ext['same'], c_ext['changed'], c_ext['gone'], c_ext['added'],
            len(rows_int), c_int['same'], c_int['changed'], c_int['gone'], c_int['added']))
     ok = (h == base['sha'] and mt == base['mtime'] and len(d) == base['size']

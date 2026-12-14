@@ -506,6 +506,8 @@ def t_release():
             assert r.returncode == 2 and b'Traceback' not in r.stderr, (args, r.returncode, r.stderr[-300:])
             assert b'rel.py before | install | smoke | after' in r.stdout, args          # 打印了用法
         assert '\\' not in rel.BK and rel.BK.endswith('/daily-backup')                   # 证据日志里不出现混合分隔符
+        vn, vc = rel.app_version()
+        assert re.match(r'^\d+\.\d+\.\d+$', vn) and vc >= 15, (vn, vc)                   # 从 build.gradle.kts 自动读版本号
         tmp = tempfile.mkdtemp()
         saved_bk = rel.BK
         try:
