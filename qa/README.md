@@ -16,7 +16,7 @@
 |---|---|
 | `test-cases.md` | 用例与判据唯一权威源（103 条表行）。批次计划只引用 TC-ID，不复制判据 |
 | `lib/` | 真机驾驭库，见下表 |
-| `suites/<批次>/` | 该批次的真机验收与回归脚本（原样归档，各有索引） |
+| `suites/<批次>/` | 真机回归套件（现行唯一套件为 `suites/batch2-refactor/`，各有索引；早期的 `batch1-data-integrity/` 已于 2026-12-14 移除，历史见 git tag `v1.6.3`） |
 | `release/` | 发布门槛里操作**正式包**的核对脚本（备份、覆盖安装、冷启冒烟、前后核对） |
 | `tools/tc_index.py` | 用例目录工具：校验、按级别／类别／通道筛选、生成批次门禁清单 |
 | `out/` | 本地产物：证据截图、`.ab` 备份、证据日志、状态文件、SAF 测试数据。**不入库**（已写进 `.gitignore`） |
@@ -86,8 +86,7 @@
 python -I qa/lib/drv.py ui                 # 看当前界面（前台不是 qa 包时不读）
 python -I qa/lib/drv.py tap '手动输入'      # 按文字点按；多义会报错不点
 python -I qa/lib/drv.py md                 # 读默认数据文件（RMX3560 上改用 abk.py）
-python -u -I qa/suites/batch1-data-integrity/<脚本>.py [子命令]
-bash qa/suites/batch2-refactor/run_all.sh [脚本名 …]   # 批次二回归套件：一键跑全套或指定几份（每份自成一体、可重跑，见该目录 README）
+bash qa/suites/batch2-refactor/run_all.sh [脚本名 …]   # 现行真机回归套件：一键跑全套或指定几份（自成一体、可重跑、断点续跑，见该目录 README）
 bash qa/lib/waitidle.sh                    # 等用户放下手机
 ```
 
@@ -100,7 +99,7 @@ bash qa/lib/waitidle.sh                    # 等用户放下手机
 3. **不对系统页面截图**。要定位系统界面就用 `uiautomator dump /dev/tty`，按包名过滤后只打印该页面自己的文字。
 4. **用户在用手机时不抢前台**：脚本开头 `wait_user_idle(...)`；`drv.dump()` 的前台护栏（前台不是 qa 包也不是放行的系统界面就不读不点）不可拆。收尾时若 qa 包在前台，发 HOME 把手机还回桌面。
 5. **`qa/out/` 不入库**；脚本里不写真实笔记内容、设备上的个人路径。
-6. **要跟界面比对的字面从源码里取**，不凭印象抄（`t023.py` 的做法）；真机脚本的期望值同理。
+6. **要跟界面比对的字面从源码里取**，不凭印象抄（`common.mc()` / `src_pin()` / `m3_archive_delete.py` 的做法）；真机脚本的期望值同理。
 7. **脚本要能重跑**：每一步从「当前状态」判断接着做，不假设上一步干净收尾。
 
 ## 新增用例与脚本的流程
@@ -129,7 +128,7 @@ bash qa/lib/waitidle.sh                    # 等用户放下手机
 |---|---|---|
 | 用例与判据 | `docs/test-cases.md` → `qa/test-cases.md`（`git mv`，历史保留） | 全仓库指向它的路径引用全部随动（含 `architecture.md` 的相对链接与两份 `CLAUDE.md`）；已发布版本的 `CHANGELOG` 条目不改写 |
 | 驾驭库 | 6 个 Python 模块＋`waitidle.sh` | `lib/`；`lint.py` 增「导入的名字是否存在」检查，新增 `selftest.py` |
-| 批次一「数据完整性修缮」的验收、回归脚本 | 64 份，5,480 行 | `suites/batch1-data-integrity/` |
+| 批次一「数据完整性修缮」的验收、回归脚本 | 64 份，5,480 行 | `suites/batch1-data-integrity/`（2026-12-14 移除——不可开箱重跑，历史留存于 git tag `v1.6.3`；其中 TC-023 归档删除脚本改造并入 `suites/batch2-refactor/m3_archive_delete.py`） |
 | 发布核对脚本（v1.6.2） | 3 份，332 行 | `release/` |
 | 造数脚本 | `scripts/t27-seed-topics.sh` → `lib/seed-topics.sh` | 改名；缺省只注入 qa 包，日常包默认拒绝 |
 
